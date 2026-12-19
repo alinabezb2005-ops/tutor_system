@@ -170,7 +170,7 @@ body{font-family:'Nunito Sans',sans-serif;background:var(--bg);color:var(--ink);
 .btnp{background:var(--g);color:#fff;padding:8px 14px;border-radius:9px;font-family:'Nunito',sans-serif;font-size:12px;font-weight:800;cursor:pointer;border:none}
 .btng{background:transparent;color:var(--mu);border:1.5px solid var(--bdr);padding:8px 14px;border-radius:9px;font-family:'Nunito',sans-serif;font-size:12px;font-weight:800;cursor:pointer}
 </style>
-</head>
+<link rel="stylesheet" href="/static/v24.css"></head>
 <body>
 
 <!-- LOGIN -->
@@ -214,6 +214,7 @@ body{font-family:'Nunito Sans',sans-serif;background:var(--bg);color:var(--ink);
       <button class="tn" onclick="nav('knowledge',this)" id="tn-kb">📚 Материалы</button>
       <button class="tn" onclick="nav('videos',this)" id="tn-videos">🎬 Видеоуроки</button>
       <button class="tn" onclick="nav('tests',this)" id="tn-tests">📝 Тесты</button>
+      <button class="tn" onclick="nav('my-stats',this)">📈 Прогресс</button>
       <button class="tn" onclick="nav('messages',this)" id="tn-msgs">💬 Сообщения</button>
     </nav>
     <div class="tbright">
@@ -265,6 +266,7 @@ body{font-family:'Nunito Sans',sans-serif;background:var(--bg);color:var(--ink);
       <div class="ptitle">Занятия</div>
       <div id="schedwrap"></div>
       <div id="completed-wrap"></div>
+      <div id="journal-wrap"></div>
     </div>
 
     <!-- KNOWLEDGE -->
@@ -285,7 +287,7 @@ body{font-family:'Nunito Sans',sans-serif;background:var(--bg);color:var(--ink);
           style="width:100%;max-width:320px;padding:9px 13px;border:1.5px solid var(--bdr);border-radius:10px;font-family:inherit;font-size:13px;outline:none"
           oninput="filterStudentVideos()">
       </div>
-      <div id="student-videos-list"></div>
+      <div class="vrow"><select class="vfield" id="v-filter" onchange="filterStudentVideos()"><option value="">Все видео</option><option value="no">Не просмотрены</option><option value="yes">Просмотрены</option></select><small id="watch-count"></small></div><div id="student-videos-list"></div>
     </div>
 
     <!-- ТЕСТЫ -->
@@ -301,6 +303,7 @@ body{font-family:'Nunito Sans',sans-serif;background:var(--bg);color:var(--ink);
     </div>
 
     <!-- MESSAGES -->
+    <div class="page" id="page-my-stats"><div class="ptitle">Мой прогресс</div><div class="v24" id="my-progress"></div></div>
     <div class="page" id="page-messages">
       <div class="schip">Переписка</div>
       <div class="ptitle">Сообщения</div>
@@ -322,6 +325,7 @@ body{font-family:'Nunito Sans',sans-serif;background:var(--bg);color:var(--ink);
 <!-- KB MODAL -->
 <div id="kb-modal" style="display:none"></div>
 
+<script src="/static/shared24.js"></script>
 <script>
 const API=''; let ST=null, sName=''; let kbSubject='', pollTimer=null;
 let pendingMsgFile=null;
@@ -342,7 +346,7 @@ async function doLogin(n,p){
   try{
     const r=await fetch(`${API}/api/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,password:p||''})});
     if(!r.ok){if(err)err.textContent=r.status===404?'Ученик не найден':'Неверный пароль';clearSession();return;}
-    const d=await r.json(); ST=d.student; sName=d.name;
+    const d=await r.json(); studentKey=d.session;ST=d.student; sName=d.name;
     saveSession(n,p);
     document.getElementById('login').style.display='none';
     document.getElementById('app').style.display='block';
@@ -350,6 +354,8 @@ async function doLogin(n,p){
   }catch(e){if(err)err.textContent='Нет соединения';}
 }
 function doLogout(){
+  if(studentKey)studentFetch("/api/logout",{method:"POST"}).catch(()=>{});
+  end24();studentKey="";progress24=null;by("stats24").replaceChildren();by("tests-list-student").replaceChildren();by("test-results-block").replaceChildren();
   clearSession();clearInterval(pollTimer);ST=null;sName='';
   document.getElementById('login').style.display='flex';
   document.getElementById('app').style.display='none';
@@ -369,7 +375,8 @@ function nav(id,btn){
   if(btn)btn.classList.add('active');
   if(id==='knowledge')loadKnowledge();
   if(id==='videos')loadStudentVideos();
-  if(id==='tests')loadStudentTests();
+  if(id==='my-stats')myStats();
+  if(id==='tests'&&!run24){end24();loadStudentTests()}
   if(id==='messages'){renderMsgs();markMsgsRead();}
 }
 
@@ -377,7 +384,7 @@ function nav(id,btn){
 function startPolling(){
   clearInterval(pollTimer);
   pollTimer=setInterval(async()=>{
-    try{const r=await fetch(`${API}/api/student/${encodeURIComponent(sName)}`);if(r.ok){const d=await r.json();ST=d;refreshUI();}}catch(e){}
+    try{const r=await studentFetch(`${API}/api/student/${encodeURIComponent(sName)}`);if(r.status===401){doLogout();showToast("Войдите заново");return}if(r.ok){const d=await r.json();ST=d;refreshUI();}}catch(e){}
   },10000);
 }
 
@@ -432,15 +439,9 @@ async function renderAlerts(){
   }
   // Непройденные тесты
   try{
-    const [rTests, rResults] = await Promise.all([
-      fetch(`${API}/api/tests?student=${encodeURIComponent(sName)}`),
-      fetch(`${API}/api/student/${encodeURIComponent(sName)}/test-results`)
-    ]);
-    if(rTests.ok && rResults.ok){
-      const tests = await rTests.json();
-      const results = await rResults.json();
-      const doneIds = new Set(results.map(r=>r.test_id));
-      const pending = tests.filter(t=>!doneIds.has(t.id)).length;
+    const {tests,results}=await get24('/quizzes');
+    if(tests){
+      const pending=tests.filter(t=>canStart(t,last24(t,results))&&!results.some(r=>r.test_id===t.id&&r.status==='practice')).length;
       if(pending>0){
         const el=document.createElement('div');
         el.className='alert alert-warn';
@@ -498,7 +499,7 @@ function renderNext(){
   const n=ST.next,c=ST.color||'#4a7c59';
   document.getElementById('nextwrap').innerHTML=n
     ?`<div class="nextc" style="background:${c}">
-        <div class="nxlbl">Ближайшее занятие</div>
+        <div class="nxlbl">${n.ongoing?"Сейчас идёт занятие":"Ближайшее занятие"}</div>
         <div class="nxsub">${n.name}</div>
         <div class="nxinfo">${n.day||''} · ${n.time}</div>
         ${n.topic?`<div class="nxinfo" style="opacity:.6">${n.topic}</div>`:''}
@@ -595,7 +596,7 @@ function renderTasks(){
 async function markReview(id){
   const t=(ST.tasks||[]).find(x=>x.id===id);if(!t)return;
   t.status='review';renderTasks();renderAlerts();
-  try{await fetch(`${API}/api/student/${encodeURIComponent(sName)}/task/${id}/review`,{method:'PATCH'});}catch(e){}
+  try{await studentFetch(`${API}/api/student/${encodeURIComponent(sName)}/task/${id}/review`,{method:'PATCH'});}catch(e){}
 }
 
 // Хранилище фото ответов по задачам {taskId: [File,...]}
@@ -630,24 +631,36 @@ function removeAnswerPhoto(taskId, idx){
   renderAnswerPreview(taskId);
 }
 
+const _submitting = {};
 async function submitAnswerPhotos(taskId){
-  const photos = answerPhotos[taskId]||[];
+  if(_submitting[taskId]) return;                 // уже отправляется — повторный клик игнорируем
+  const photos = (answerPhotos[taskId]||[]).slice(0,5);
   if(!photos.length){showToast('⚠️ Выбери хотя бы одно фото');return;}
+  _submitting[taskId] = true;
+  answerPhotos[taskId] = [];                      // очищаем сразу, чтобы не отправить те же файлы второй раз
+  const btns=[...document.querySelectorAll(`button[onclick="submitAnswerPhotos(${taskId})"]`)];
+  btns.forEach(b=>{b.disabled=true;b.dataset.t=b.textContent;b.textContent='⏳ Отправка…';b.style.opacity='.6';});
   const fd = new FormData();
   const names = ['photo','photo2','photo3','photo4','photo5'];
-  photos.slice(0,5).forEach((f,i) => fd.append(names[i], f));
+  photos.forEach((f,i) => fd.append(names[i], f));
   try{
-    const r=await fetch(`${API}/api/student/${encodeURIComponent(sName)}/task/${taskId}/answer`,{method:'POST',body:fd});
+    const r=await studentFetch(`${API}/api/student/${encodeURIComponent(sName)}/task/${taskId}/answer`,{method:'POST',body:fd});
     if(r.ok){
       const d=await r.json();
       const t=(ST.tasks||[]).find(x=>x.id===taskId);
       if(t){t.answer_url=d.answer_url;t.answer_urls=d.answer_urls||[];t.answer_date='сегодня';t.status='review';}
-      answerPhotos[taskId]=[];
       renderTasks();
-      // Показываем окно для комментария
       showAnswerCommentModal(taskId);
+    } else {
+      answerPhotos[taskId] = photos;              // не получилось — возвращаем фото, можно повторить
+      showToast('❌ Не удалось отправить, попробуй ещё раз');
+      btns.forEach(b=>{b.disabled=false;b.textContent=b.dataset.t||'📤 Отправить';b.style.opacity='';});
     }
-  }catch(e){showToast('❌ Нет соединения');}
+  }catch(e){
+    answerPhotos[taskId] = photos;
+    showToast('❌ Нет соединения');
+    btns.forEach(b=>{b.disabled=false;b.textContent=b.dataset.t||'📤 Отправить';b.style.opacity='';});
+  }finally{ _submitting[taskId] = false; }
 }
 
 function showAnswerCommentModal(taskId){
@@ -683,7 +696,7 @@ async function sendAnswerComment(taskId){
   const comment = document.getElementById('answer-comment-inp')?.value.trim()||'';
   if(comment){
     try{
-      await fetch(`${API}/api/student/${encodeURIComponent(sName)}/task/${taskId}/comment`,
+      await studentFetch(`${API}/api/student/${encodeURIComponent(sName)}/task/${taskId}/comment`,
         {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({comment})});
     }catch(e){}
   }
@@ -716,8 +729,38 @@ function renderGrades(){
     :'<tr><td colspan="6" style="color:var(--mu);text-align:center;padding:16px">Оценок пока нет</td></tr>';
 }
 
+
+// ── ЖУРНАЛ ЗАНЯТИЙ (новые по дате занятия, старые по дате отметки) ──
+function lessonJournalHtml(schedule, title){
+  // Новые занятия: дата занятия (lesson_date). Старые: дата, когда нажали кнопку (completed_date, dd.mm).
+  const today=new Date();
+  const legacyIso=dm=>{const m=/^(\d{1,2})\.(\d{1,2})$/.exec(dm||'');if(!m)return '';
+    let y=today.getFullYear();const d=new Date(y,+m[2]-1,+m[1]);if(d>new Date(today.getTime()+86400000))y--;
+    return `${y}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`;};
+  const fmt=iso=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||'');return m?`${m[3]}.${m[2]}.${m[1]}`:(iso||'');};
+  const items=(schedule||[]).filter(l=>l.status==='completed'||l.status==='cancelled').map(l=>{
+    const isNew=!!l.lesson_date;
+    return {...l,_new:isNew,_iso:isNew?l.lesson_date:legacyIso(l.completed_date),_shown:isNew?fmt(l.lesson_date):(l.completed_date||'')};
+  }).sort((a,b)=>(b._iso+(b.time||'')).localeCompare(a._iso+(a.time||'')));
+  const done=items.filter(l=>l.status==='completed').length, canc=items.length-done;
+  if(!items.length) return `<div class="card" style="max-width:800px;margin-top:14px"><div class="ctitle">${title}</div>
+    <div style="color:var(--mu);font-size:12px">Здесь появятся проведённые и отменённые занятия.</div></div>`;
+  return `<div class="card" style="max-width:800px;margin-top:14px">
+    <div class="ctitle">${title} <span style="font-size:11px;color:var(--mu);font-weight:600">· проведено ${done} · отменено ${canc}</span></div>
+    ${items.map(l=>{const ok=l.status==='completed';
+      return `<div style="padding:8px 0;border-bottom:1.5px solid var(--bdr);display:flex;align-items:center;gap:9px">
+        <div style="min-width:86px"><div style="font-size:12px;font-weight:700;color:var(--ink)">${l._shown}</div>
+          ${l._new?'':'<div style="font-size:9px;color:var(--mu)">дата отметки</div>'}</div>
+        <div style="flex:1"><div style="font-size:12px;font-weight:600">${l.name||''} <span style="color:var(--mu);font-weight:500">· ${l.time||''}</span></div>
+          ${l.completed_topic||l.topic?`<div style="font-size:11px;color:var(--mu)">📖 ${l.completed_topic||l.topic}</div>`:''}</div>
+        <span style="font-size:10px;font-weight:700;padding:3px 9px;border-radius:99px;${ok?'background:#e6f2ea;color:#2f6b45':'background:#fdecea;color:#b3382c'}">${ok?'✅ Проведено':'❌ Отменено'}</span>
+      </div>`;}).join('')}
+  </div>`;
+}
+
 // SCHEDULE
 function renderSched(){
+  const jw=document.getElementById('journal-wrap');if(jw)jw.innerHTML=lessonJournalHtml(ST.schedule,'📅 Журнал занятий');
   const sched=(ST.schedule||[]).filter(l=>l.status==='planned');
   const completed=(ST.schedule||[]).filter(l=>l.status==='completed');
   const rec=ST.recurring_schedule||[];
@@ -782,7 +825,7 @@ function renderSched(){
 async function loadKnowledge(){
   try{
     const prog=encodeURIComponent(ST.program||'');
-    const r=await fetch(`${API}/api/knowledge?program=${prog}`);
+    const r=await studentFetch(`${API}/api/knowledge?program=${prog}`);
     const items=await r.json(); renderKnowledge(items);
   }catch(e){document.getElementById('kbgrid').innerHTML='<div style="color:var(--mu)">Нет соединения</div>';}
 }
@@ -794,13 +837,14 @@ function renderKnowledge(items){
   const done=ST.completed_materials||[];
   if(!list.length){document.getElementById('kbgrid').innerHTML='<div style="color:var(--mu);font-size:13px">Материалов пока нет</div>';return;}
   document.getElementById('kbgrid').innerHTML=list.map(item=>{
-    const ico=item.kind==='link'?'🎬':item.kind==='file'?'📄':'📝';
+    const ico=item.kind==='folder'?'📁':item.kind==='link'?'🎬':item.kind==='file'?'📄':'📝';
     const bg=item.kind==='link'?'#fdf5e0':item.kind==='file'?'#e8f5ea':'#e8f0fb';
     const isDone=done.includes(item.id);
     return`<div class="kbcard ${isDone?'done-kb':''}" onclick="openKbModal(${item.id})">
       ${isDone?'<div class="kb-done-badge">✓ Изучено</div>':''}
       <div style="width:36px;height:36px;border-radius:8px;background:${bg};display:flex;align-items:center;justify-content:center;font-size:17px">${ico}</div>
-      <div class="kbtitle">${item.title}</div>
+      <div class="kbtitle">${esc(item.title)}</div>
+      ${item.kind==='folder'?`<a class="vbtn" onclick="event.stopPropagation()" target="_blank" rel="noopener noreferrer" href="${esc(item.content)}">Открыть на Яндекс Диске ↗</a>`:''}
       <div class="kbmeta"><span class="bc bg">${item.subject}</span><span>${item.date}</span>${item.codeword?'<span class="bc bb">🔑 С кодом</span>':''}</div>
     </div>`;}).join('');
   // Сохраняем items для модалки
@@ -816,8 +860,8 @@ function openKbModal(id){
   modal.className='kb-modal'; modal.style.display='flex';
   modal.onclick=e=>{if(e.target===modal)modal.style.display='none';};
   let contentHtml='';
-  if(item.kind==='link'&&item.content){
-    contentHtml=`<a href="${item.content}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:8px;background:#e8f0fb;border-radius:10px;padding:11px 15px;color:var(--blue);font-weight:700;font-size:13px;margin-bottom:12px;text-decoration:none;width:100%">🔗 Открыть материал</a>`;
+  if(['link','folder'].includes(item.kind)&&item.content){
+    contentHtml=`<a href="${esc(item.content)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:8px;background:#e8f0fb;border-radius:10px;padding:11px 15px;color:var(--blue);font-weight:700;font-size:13px;margin-bottom:12px;text-decoration:none;width:100%">🔗 Открыть материал</a>`;
   } else if(item.kind==='file'&&item.file_url){
     const isPdf = item.file_url.toLowerCase().includes('.pdf') || (item.file_name||'').toLowerCase().includes('.pdf');
     const isImg = /\.(jpg|jpeg|png|gif|webp)$/i.test(item.file_url);
@@ -862,7 +906,7 @@ async function submitCodeword(id,noCode=false){
   const inp=document.getElementById(`cw-inp-${id}`);
   const cw=noCode?'':inp?.value?.trim()||'';
   try{
-    const r=await fetch(`${API}/api/student/${encodeURIComponent(sName)}/knowledge/${id}/complete`,
+    const r=await studentFetch(`${API}/api/student/${encodeURIComponent(sName)}/knowledge/${id}/complete`,
       {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({codeword:cw})});
     if(r.ok){
       ST.completed_materials=ST.completed_materials||[];
@@ -912,9 +956,9 @@ async function sendMsg(){
   try{
     if(prevFile){
       const fd=new FormData();fd.append('text',txt);fd.append('file',prevFile);
-      await fetch(`${API}/api/student/${encodeURIComponent(sName)}/message-with-file`,{method:'POST',body:fd});
+      await studentFetch(`${API}/api/student/${encodeURIComponent(sName)}/message-with-file`,{method:'POST',body:fd});
     } else {
-      await fetch(`${API}/api/student/${encodeURIComponent(sName)}/message`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt})});
+      await studentFetch(`${API}/api/student/${encodeURIComponent(sName)}/message`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt})});
     }
   }catch(e){}
 }
@@ -937,7 +981,9 @@ function filterStudentVideos(){
     (v.subject||'').toLowerCase().includes(q)||
     (v.topic||'').toLowerCase().includes(q)
   ) : STUDENT_VIDEOS;
-  renderStudentVideos(list);
+  const filter=by('v-filter').value;
+  by('watch-count').textContent='Просмотрено '+STUDENT_VIDEOS.filter(v=>ST.watched?.[v.id]).length+' из '+STUDENT_VIDEOS.length;
+  renderStudentVideos(list.filter(v=>!filter||Boolean(ST.watched?.[v.id])===(filter==='yes')));
 }
 
 function getYoutubeId(url){
@@ -966,6 +1012,7 @@ function renderStudentVideos(list){
       <div style="flex:1;min-width:0">
         <div style="font-size:14px;font-weight:700;color:var(--ink);margin-bottom:3px">${v.title}</div>
         <div style="font-size:11px;color:var(--mu)">${v.subject||''}${v.topic?' · '+v.topic:''}</div>
+        <label class="vrow" style="font-size:12px" onclick="event.stopPropagation()"><input type="checkbox" onchange="watch24(${v.id},this)" ${ST.watched?.[v.id]?'checked':''}>${ST.watched?.[v.id]?'Просмотрено · '+pretty(ST.watched[v.id]):'Отметить как просмотренное'}</label>
         ${v.description?`<div style="font-size:12px;color:var(--im);margin-top:4px">${v.description}</div>`:''}
       </div>
     </div>`;
@@ -992,230 +1039,6 @@ function playVideo(url, title){
 }
 
 
-// ── TESTS (STUDENT) ───────────────────────────────────────────────────────────
-let currentTest = null;
-let studentAnswers = {};
-
-async function loadStudentTests(){
-  _studentTestResults = []; // сбрасываем перед загрузкой
-  try{
-    const [rTests, rResults] = await Promise.all([
-      fetch(`${API}/api/tests?student=${encodeURIComponent(sName)}`),
-      fetch(`${API}/api/student/${encodeURIComponent(sName)}/test-results`)
-    ]);
-    const tests = await rTests.json();
-    const results = rResults.ok ? await rResults.json() : [];
-    _studentTestResults = results;
-    renderStudentTests(tests, results);
-  }catch(e){ document.getElementById('tests-list-student').innerHTML='<div style="color:var(--mu)">Нет соединения</div>'; }
-}
-
-function renderStudentTests(tests, results){
-  // Последние результаты
-  const resEl = document.getElementById('test-results-block');
-  if(results.length && resEl){
-    resEl.innerHTML = `<div style="background:var(--gl);border-radius:13px;padding:14px 16px;margin-bottom:4px">
-      <div style="font-size:12px;font-weight:700;color:var(--gd);margin-bottom:8px">📊 Мои последние результаты</div>
-      ${results.slice(0,3).map(r=>`
-        <div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid rgba(0,0,0,.06)">
-          <div style="width:36px;height:36px;border-radius:50%;background:${r.grade>=4?'var(--g)':'#e74c3c'};display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;color:#fff;flex-shrink:0">${r.grade}</div>
-          <div style="flex:1"><div style="font-size:13px;font-weight:600">${r.test_title}</div>
-            <div style="font-size:11px;color:var(--mu)">${r.correct} из ${r.total} · ${r.score}% · ${r.date}</div>
-          </div>
-        </div>`).join('')}
-    </div>`;
-  }
-
-  const el = document.getElementById('tests-list-student');
-  if(!tests.length){
-    el.innerHTML='<div class="card" style="color:var(--mu);font-size:13px">Тестов пока нет — репетитор добавит их скоро!</div>';
-    return;
-  }
-  const doneMap = {};
-  results.forEach(r => { doneMap[r.test_id] = r; });
-  el.innerHTML = tests.map(t=>{
-    const done = doneMap[t.id];
-    return `<div class="card" style="margin-bottom:10px;cursor:pointer" onclick="startTest(${t.id})">
-      <div style="display:flex;align-items:center;gap:12px">
-        <div style="width:46px;height:46px;border-radius:12px;background:#e8f0fb;display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0">📝</div>
-        <div style="flex:1">
-          <div style="font-size:14px;font-weight:700;color:var(--ink)">${t.title}</div>
-          <div style="font-size:11px;color:var(--mu)">${t.subject||''} · ${t.questions_count} вопросов</div>
-          ${t.description?`<div style="font-size:12px;color:var(--im);margin-top:3px">${t.description}</div>`:''}
-          ${done?`<div style="font-size:11px;color:var(--ok);margin-top:3px">✓ Пройден · Оценка: ${done.grade} · ${done.score}%</div>`:''}
-        </div>
-        <div>
-          ${done
-            ?`<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">
-                <span onclick="event.stopPropagation();viewTestResult(${t.id})" style="background:var(--gl);color:var(--gd);font-size:11px;font-weight:700;padding:4px 10px;border-radius:99px;cursor:pointer">📊 Результат</span>
-                <span style="background:#e8f0fb;color:var(--blue);font-size:11px;font-weight:700;padding:4px 10px;border-radius:99px;cursor:pointer">↩ Пройти снова</span>
-              </div>`
-            :`<span style="background:#e8f0fb;color:var(--blue);font-size:11px;font-weight:700;padding:4px 10px;border-radius:99px">Пройти →</span>`}
-        </div>
-      </div>
-    </div>`;}).join('');
-}
-
-async function startTest(testId){
-  try{
-    const r = await fetch(`${API}/api/tests/${testId}`);
-    currentTest = await r.json();
-    studentAnswers = {};
-    renderTestRun();
-  }catch(e){ showToast('❌ Нет соединения'); }
-}
-
-let testTimer = null;
-let testSecondsLeft = 0;
-
-function renderTestRun(){
-  if(!currentTest) return;
-  document.getElementById('tests-list-student').style.display='none';
-  document.getElementById('test-results-block').style.display='none';
-  const el = document.getElementById('test-run-block');
-  el.style.display='block';
-  const timeLimit = currentTest.time_limit||0;
-
-  el.innerHTML=`
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
-      <button onclick="exitTest()" style="background:var(--milk);border:1.5px solid var(--bdr);border-radius:8px;padding:7px 13px;font-size:12px;font-weight:600;cursor:pointer">← Назад</button>
-      <div style="flex:1">
-        <div style="font-size:16px;font-weight:800;color:var(--ink)">${currentTest.title}</div>
-        <div style="font-size:11px;color:var(--mu)">${currentTest.questions.length} вопросов${timeLimit?' · ⏱ '+timeLimit+' мин':''}</div>
-      </div>
-      ${timeLimit?`<div id="test-timer" style="font-size:20px;font-weight:800;color:var(--g);background:rgba(74,124,89,.1);padding:8px 14px;border-radius:10px">--:--</div>`:''}
-    </div>
-    ${currentTest.questions.map((q,qi)=>`
-      <div class="card" style="margin-bottom:12px">
-        <div style="font-size:13px;font-weight:700;color:var(--ink);margin-bottom:10px">${qi+1}. ${q.text}</div>
-        ${q.image_url?`<img src="${q.image_url}" style="max-width:100%;max-height:200px;border-radius:9px;object-fit:contain;margin-bottom:10px;display:block">`:''}
-        ${q.options.map((opt,oi)=>`
-          <label style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:9px;border:1.5px solid var(--bdr);margin-bottom:7px;cursor:pointer;transition:.15s" id="opt-${qi}-${oi}">
-            <input type="radio" name="q${qi}" value="${oi}" style="width:16px;height:16px;accent-color:var(--g);flex-shrink:0"
-              onchange="selectAnswer(${qi},${oi})">
-            <span style="font-size:13px">${opt}</span>
-          </label>`).join('')}
-      </div>`).join('')}
-    <button onclick="submitTest()" style="width:100%;padding:14px;background:var(--g);color:#fff;border:none;border-radius:11px;font-size:15px;font-weight:700;cursor:pointer;margin-top:4px">Завершить тест ✓</button>
-  `;
-
-  // Запускаем таймер если задан
-  if(timeLimit > 0){
-    testSecondsLeft = timeLimit * 60;
-    clearInterval(testTimer);
-    testTimer = setInterval(()=>{
-      testSecondsLeft--;
-      const m = Math.floor(testSecondsLeft/60);
-      const s = testSecondsLeft%60;
-      const timerEl = document.getElementById('test-timer');
-      if(timerEl){
-        timerEl.textContent = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
-        if(testSecondsLeft <= 60) timerEl.style.color = '#e74c3c';
-      }
-      if(testSecondsLeft <= 0){
-        clearInterval(testTimer);
-        showToast('⏱ Время вышло! Тест завершается…');
-        setTimeout(()=>submitTest(), 1500);
-      }
-    }, 1000);
-  }
-}
-
-function selectAnswer(qi, oi){
-  studentAnswers[qi] = oi;
-  // Подсвечиваем выбранный вариант
-  currentTest.questions[qi].options.forEach((_,i)=>{
-    const el = document.getElementById(`opt-${qi}-${i}`);
-    if(el) el.style.background = i===oi ? 'rgba(74,124,89,.1)' : '';
-    if(el) el.style.borderColor = i===oi ? 'var(--g)' : 'var(--bdr)';
-  });
-}
-
-async function submitTest(){
-  if(!currentTest) return;
-  const total = currentTest.questions.length;
-  const answered = Object.keys(studentAnswers).length;
-  if(answered < total){
-    showToast(`⚠️ Ответь на все вопросы (${answered}/${total})`); return;
-  }
-  try{
-    const r = await fetch(`${API}/api/student/${encodeURIComponent(sName)}/tests/${currentTest.id}/submit`,
-      {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answers:studentAnswers})});
-    const d = await r.json();
-    showTestResult(d);
-  }catch(e){ showToast('❌ Нет соединения'); }
-}
-
-function showTestResult(d){
-  const el = document.getElementById('test-run-block');
-  const grade = d.grade;
-  const color = grade>=4 ? 'var(--g)' : grade>=3 ? 'var(--warn)' : '#e74c3c';
-  const isPending = d.status === 'pending';
-  el.innerHTML=`
-    <div class="card" style="text-align:center;padding:28px 20px">
-      <div style="font-size:64px;font-weight:900;color:${isPending?'var(--mu)':color};line-height:1;margin-bottom:8px">${isPending?'⏳':grade}</div>
-      <div style="font-size:20px;font-weight:700;color:var(--ink);margin-bottom:4px">${d.score}% правильных ответов</div>
-      <div style="font-size:13px;color:var(--mu);margin-bottom:8px">${d.correct} из ${d.total} вопросов</div>
-      ${isPending?`<div style="background:#fff8e1;border:1.5px solid #ffd54f;border-radius:10px;padding:10px 14px;font-size:13px;color:#f57f17;margin-bottom:10px">
-        ⏳ Репетитор ещё не проверил тест. Оценка появится после проверки.
-      </div>`:`<div style="font-size:24px;font-weight:900;color:${color}">Оценка: ${grade}</div>`}
-    </div>
-    <div style="margin-bottom:12px;font-size:13px;font-weight:700;color:var(--ink)">Разбор ответов:</div>
-    ${(d.results||[]).map((res,i)=>`
-      <div class="card" style="margin-bottom:9px;border-left:4px solid ${res.is_correct?'var(--g)':'#e74c3c'}">
-        <div style="font-size:13px;font-weight:600;margin-bottom:8px">${i+1}. ${res.question}</div>
-        ${(res.options||[]).map((opt,oi)=>`
-          <div style="padding:6px 10px;border-radius:7px;margin-bottom:4px;font-size:12px;
-            background:${oi===res.correct_answer?'rgba(74,124,89,.1)':oi===res.user_answer&&!res.is_correct?'rgba(231,76,60,.1)':'var(--milk)'}">
-            ${oi===res.correct_answer?'✅':oi===res.user_answer&&!res.is_correct?'❌':'○'} ${opt}
-          </div>`).join('')}
-      </div>`).join('')}
-    <button onclick="exitTest()" style="width:100%;padding:13px;background:var(--g);color:#fff;border:none;border-radius:11px;font-size:14px;font-weight:700;cursor:pointer;margin-top:8px">← К списку тестов</button>
-  `;
-}
-
-function exitTest(){
-  clearInterval(testTimer); testTimer=null;
-  currentTest = null; studentAnswers = {};
-  document.getElementById('test-run-block').style.display='none';
-  document.getElementById('test-run-block').innerHTML='';
-  document.getElementById('tests-list-student').style.display='';
-  document.getElementById('test-results-block').style.display='';
-  loadStudentTests();
-}
-
-function viewTestResult(testId){
-  // Показываем результат из уже загруженных данных
-  const result = _studentTestResults && _studentTestResults.find(r=>r.test_id===testId);
-  if(!result){ showToast('Результат не найден'); return; }
-  document.getElementById('tests-list-student').style.display='none';
-  document.getElementById('test-results-block').style.display='none';
-  const el = document.getElementById('test-run-block');
-  el.style.display='block';
-  const grade = result.grade;
-  const color = grade>=4?'var(--g)':grade>=3?'var(--warn)':'#e74c3c';
-  el.innerHTML=`
-    <div class="card" style="text-align:center;padding:24px 20px;margin-bottom:12px">
-      <div style="font-size:56px;font-weight:900;color:${color};line-height:1;margin-bottom:6px">${grade}</div>
-      <div style="font-size:18px;font-weight:700;color:var(--ink);margin-bottom:3px">${result.score}% правильных</div>
-      <div style="font-size:13px;color:var(--mu)">${result.correct} из ${result.total} · ${result.test_title}</div>
-    </div>
-    <div style="margin-bottom:10px;font-size:13px;font-weight:700;color:var(--ink)">Разбор ответов:</div>
-    ${(result.results||[]).map((res,i)=>`
-      <div class="card" style="margin-bottom:9px;border-left:4px solid ${res.is_correct?'var(--g)':'#e74c3c'}">
-        <div style="font-size:13px;font-weight:600;margin-bottom:8px">${i+1}. ${res.question}</div>
-        ${(res.options||[]).map((opt,oi)=>`
-          <div style="padding:6px 10px;border-radius:7px;margin-bottom:4px;font-size:12px;
-            background:${oi===res.correct_answer?'rgba(74,124,89,.1)':oi===res.user_answer&&!res.is_correct?'rgba(231,76,60,.1)':'var(--milk)'}">
-            ${oi===res.correct_answer?'✅':oi===res.user_answer&&!res.is_correct?'❌':'○'} ${opt}
-          </div>`).join('')}
-      </div>`).join('')}
-    <button onclick="exitTest()" style="width:100%;padding:13px;background:var(--g);color:#fff;border:none;border-radius:11px;font-size:14px;font-weight:700;cursor:pointer;margin-top:8px">← К списку тестов</button>
-  `;
-}
-
-let _studentTestResults = []; // результаты ТОЛЬКО текущего ученика
-
 </script>
-</body>
+<script src="/static/student24.js"></script></body>
 </html>

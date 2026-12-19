@@ -132,8 +132,39 @@ textarea.fi2{resize:vertical;min-height:60px}
 
 .toast{position:fixed;bottom:20px;right:20px;background:var(--gd);color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;z-index:9999;animation:fadeUp .3s ease;box-shadow:0 4px 16px rgba(0,0,0,.2)}
 @media(max-width:900px){.srow{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}.main{padding:14px 10px 40px}}
+#page-home{max-width:880px;margin:auto}
+.agenda-top,.agenda-head,.agenda-row,.agenda-details,.agenda-members{display:flex;align-items:center;gap:12px}
+.agenda-top,.agenda-head{justify-content:space-between}
+.agenda-top{margin:2px 0 18px}
+#agenda-zone,.agenda-empty,.agenda-info span,.agenda-members{color:var(--mu);font-size:13px}
+.agenda-day.card{padding:0;overflow:hidden;margin-bottom:20px}
+.agenda-head{padding:17px 20px;background:var(--gp)}
+.agenda-day:first-child .agenda-head{background:var(--gd);color:white}
+.agenda-when{font-size:12px;font-weight:700;opacity:.82;margin-bottom:3px}
+.agenda-head h2{font:800 19px 'Nunito',sans-serif;line-height:1.25}
+.agenda-head h2:first-letter{text-transform:uppercase}
+.agenda-count{background:var(--gl);color:var(--gd);padding:6px 11px;border-radius:20px;font-size:12px;font-weight:700;white-space:nowrap}
+.agenda-empty{padding:23px 20px}
+.agenda-row{padding:0 16px 0 20px;border-top:1px solid var(--bdr);flex-wrap:wrap}
+.agenda-row:hover{background:var(--gp)}
+.agenda-row button{background:none;border:0;color:inherit;font:inherit;cursor:pointer}
+.agenda-details{flex:1;min-width:0;text-align:left;padding:18px 0}
+.agenda-time{width:138px;flex-shrink:0;font-size:15px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--gd)}
+.agenda-info{display:grid;gap:3px;overflow-wrap:anywhere;min-width:0;font-size:15px}
+.agenda-zoom,.agenda-members button{color:var(--blue);background:var(--bbg);border-radius:9px;font-size:12px;font-weight:700;text-decoration:none;padding:10px 13px}
+.agenda-zoom:hover{background:var(--blue);color:white}
+.agenda-row .agenda-more{font-size:24px;color:var(--g);padding:4px 7px}
+.agenda-members{width:100%;flex-wrap:wrap;gap:6px;padding-bottom:12px}
+.agenda-members button{padding:5px 9px;background:var(--gl);color:var(--gd)}
+@media(max-width:620px){
+ .agenda-head{padding:13px}.agenda-head h2{font-size:16px}
+ .agenda-row{gap:6px;padding:0 12px}.agenda-details{flex-direction:column;align-items:flex-start;gap:5px;padding:14px 0}
+ .agenda-time{width:auto;font-size:14px}.agenda-info{font-size:14px}
+ .agenda-zoom{padding:10px 8px;font-size:11px}.agenda-row .agenda-more{display:none}
+ .agenda-count{font-size:11px;padding:5px 7px}
+}
 </style>
-</head>
+<link rel="stylesheet" href="/static/v24.css"></head>
 <body>
 
 <!-- LOGIN -->
@@ -156,15 +187,16 @@ textarea.fi2{resize:vertical;min-height:60px}
     <div class="tlogo">И. Котельников</div>
     <div class="tbadge">Репетитор</div>
     <nav class="tnav">
-      <button class="tn active" onclick="nav('students',this)">👥 Ученики</button>
+      <button class="tn active" id="tab-home" onclick="nav('home',this)">🏠 Главное</button>
+      <button class="tn" id="tab-students" onclick="nav('students',this)">👥 Ученики</button>
       <button class="tn" onclick="nav('add-student',this)">➕ Добавить</button>
       <button class="tn" onclick="nav('finance',this)">💰 Финансы</button>
       <button class="tn" onclick="nav('tasks-admin',this)">✅ Задания</button>
       <button class="tn" onclick="nav('grades-admin',this)">📊 Оценки</button>
       <button class="tn" onclick="nav('schedule-admin',this)">📅 Расписание</button>
       <button class="tn" onclick="nav('knowledge-admin',this)">📚 Материалы</button>
-      <button class="tn" onclick="nav('messages-admin',this)">💬 Сообщения</button>
-      <button class="tn" onclick="nav('progress-admin',this)">📈 Прогресс</button>
+      <button class="tn" id="tab-messages-admin" onclick="nav('messages-admin',this)">💬 Сообщения</button>
+      <button class="tn" id="tab-progress-admin" onclick="nav('progress-admin',this)">📈 Прогресс</button>
       <button class="tn" onclick="nav('videos-admin',this)">🎬 Видеоуроки</button>
       <button class="tn" onclick="nav('tests-admin',this)">📝 Тесты</button>
     </nav>
@@ -173,13 +205,18 @@ textarea.fi2{resize:vertical;min-height:60px}
 
   <div class="main">
 
+    <div class="page active" id="page-home">
+      <div class="agenda-top"><h1 class="ptitle">Главное</h1><span id="agenda-zone"></span></div>
+      <div id="agenda-days">Загружаем занятия…</div>
+    </div>
+
     <!-- STUDENTS -->
-    <div class="page active" id="page-students">
+    <div class="page" id="page-students">
       <div class="chip">Управление</div>
       <div class="ptitle">Ученики</div>
       <div class="psub">Нажми на ученика чтобы открыть карточку</div>
       <div class="srow" id="admin-stats"></div>
-      <div id="stlist"></div>
+      <select class="vfield" id="filter24" onchange="renderStudentsList()"></select><div style="height:12px"></div><div id="stlist"></div>
     </div>
 
     <!-- ADD STUDENT -->
@@ -191,7 +228,7 @@ textarea.fi2{resize:vertical;min-height:60px}
           <div class="card">
             <div class="ctitle">👤 Основное</div>
             <label class="fl2">Полное имя</label><input class="fi2" id="ns-name" placeholder="Аня Иванова">
-            <label class="fl2">Пароль</label><input class="fi2" id="ns-pw" value="1234">
+            <label class="fl2">Класс</label><select class="fi2" id="ns-class"></select><label class="fl2">Пароль</label><input class="fi2" id="ns-pw" value="1234">
             <label class="fl2">Предметы</label><input class="fi2" id="ns-subject" placeholder="Математика, Химия">
             <label class="fl2">Программа</label><select class="fi2" id="ns-program"></select>
             <label class="fl2">Цвет кабинета</label>
@@ -206,9 +243,7 @@ textarea.fi2{resize:vertical;min-height:60px}
           <div class="card">
             <div class="ctitle">💰 Стоимость</div>
             <div class="frow">
-              <div><label class="fl2">Разовый (₽)</label><input class="fi2" id="ns-lp" type="number" value="0"></div>
-              <div><label class="fl2">Абонемент (₽)</label><input class="fi2" id="ns-sp" type="number" value="0"></div>
-              <div><label class="fl2">Уроков в абон.</label><input class="fi2" id="ns-sl" type="number" value="8"></div>
+              <div><label class="fl2">Базовая ставка (₽)</label><input class="fi2" id="ns-lp" type="number" value="0"></div>
             </div>
             <button class="btn btnp" onclick="createStudent()" style="margin-top:14px;width:100%;padding:11px">Создать кабинет →</button>
           </div>
@@ -235,15 +270,15 @@ textarea.fi2{resize:vertical;min-height:60px}
         <div>
           <div class="card">
             <div class="ctitle">📦 Создать абонемент</div>
-            <label class="fl2">Ученик</label><select class="fi2" id="sub-student"></select>
+            <label class="fl2">Ученик</label><select class="fi2" id="sub-student" onchange="suggest24()"></select>
             <div class="frow">
               <div><label class="fl2">Уроков</label><input class="fi2" id="sub-lessons" type="number" value="8"></div>
               <div><label class="fl2">Цена (₽)</label><input class="fi2" id="sub-price" type="number" placeholder="7000"></div>
             </div>
             <label class="fl2">Оплачен?</label>
-            <select class="fi2" id="sub-paid"><option value="true">✅ Да</option><option value="false">⏳ Нет</option></select>
+            <select class="fi2" id="sub-paid" onchange="by('paid-on').disabled=this.value!=='true'"><option value="true">✅ Да</option><option value="false">⏳ Нет</option></select>
             <label class="fl2">Комментарий</label><input class="fi2" id="sub-note" placeholder="Апрель 2026">
-            <button class="btn btnp" onclick="createSub()" style="margin-top:10px;width:100%;padding:10px">Создать абонемент</button>
+            <label class="fl2">Дата оплаты</label><input id="paid-on" type="date" class="fi2"><button class="btn btnp" id="new-sub24" onclick="createSub()" style="margin-top:10px;width:100%;padding:10px">Создать абонемент</button>
           </div>
           <div class="card">
             <div class="ctitle">💵 Корректировка баланса</div>
@@ -253,7 +288,7 @@ textarea.fi2{resize:vertical;min-height:60px}
               <div><label class="fl2">Сумма (₽)</label><input class="fi2" id="pay-amount" type="number" placeholder="2000"></div>
               <div><label class="fl2">Тип</label><select class="fi2" id="pay-type"><option>Оплата</option><option>Погашение долга</option><option>Прочее</option></select></div>
             </div>
-            <button class="btn btno" onclick="addPayment()" style="margin-top:10px;width:100%;padding:10px">Зафиксировать</button>
+            <label class="fl2">Дата платежа</label><input class="fi2" id="pay-on" type="date"><button class="btn btno" onclick="addPayment()" style="margin-top:10px;width:100%;padding:10px">Зафиксировать</button>
           </div>
           <div class="card">
             <div class="ctitle">⚡ Быстрые действия</div>
@@ -263,6 +298,7 @@ textarea.fi2{resize:vertical;min-height:60px}
               <button class="btn btnd" onclick="qCancel()" style="flex:1">↩️ Отменить</button>
             </div>
             <button class="btn btno" onclick="qWriteOff()" style="width:100%;margin-top:7px;padding:8px">💸 Списать долг</button>
+            <div style="display:flex;gap:7px;margin-top:7px"><input class="fi2" id="quick-left" type="number" min="0" placeholder="Осталось занятий" style="flex:1;margin:0"><button class="btn btno" onclick="qAdjust()" style="padding:8px 10px">🔧 Скорректировать остаток</button></div>
             <div id="q-result" style="font-size:12px;color:var(--g);margin-top:7px;font-weight:600;min-height:14px"></div>
           </div>
         </div>
@@ -406,9 +442,17 @@ textarea.fi2{resize:vertical;min-height:60px}
             <label class="fl2">Тема занятия</label><input class="fi2" id="l-topic" placeholder="Интегралы — введение">
             <label class="fl2">Ссылка на Zoom</label><input class="fi2" id="l-zoom" placeholder="https://zoom.us/j/...">
             <label class="fl2" style="display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0;font-size:13px">
-              <input type="checkbox" id="l-recurring" style="width:15px;height:15px;margin:0;flex-shrink:0">
-              Еженедельное (постоянное) занятие
+              <input type="checkbox" id="l-recurring" style="width:15px;height:15px;margin:0;flex-shrink:0" onchange="toggleRecurringWeeks(this)">
+              Еженедельное занятие (дублировать на несколько недель)
             </label>
+            <div id="recurring-weeks-block" style="display:none;margin-top:8px;padding:10px 12px;background:var(--milk);border-radius:10px;border:1.5px solid var(--bdr)">
+              <label class="fl2" style="margin-top:0;font-size:12px">На сколько недель вперёд дублировать?</label>
+              <div style="display:flex;align-items:center;gap:10px">
+                <input type="number" id="l-recurring-weeks" class="fi2" value="4" min="1" max="52" style="width:80px;margin:0">
+                <span style="font-size:13px;color:var(--mu)">недель</span>
+              </div>
+              <div style="font-size:11px;color:var(--mu);margin-top:5px">Занятие добавится на каждую неделю начиная с выбранной даты</div>
+            </div>
             <button class="btn btnp" onclick="addLesson()" style="margin-top:13px;width:100%;padding:10px">Добавить занятие</button>
           </div>
           <!-- Авто-генерация из постоянного расписания -->
@@ -453,7 +497,7 @@ textarea.fi2{resize:vertical;min-height:60px}
           <label class="fl2">Предмет</label><input class="fi2" id="kb-subj" placeholder="Алгебра, Химия…">
           <label class="fl2">Заголовок</label><input class="fi2" id="kb-title" placeholder="Конспект: Производные">
           <label class="fl2">Тип</label>
-          <select class="fi2" id="kb-kind" onchange="updateKbForm()"><option value="text">📝 Текст</option><option value="link">🔗 Ссылка</option><option value="file">📄 Файл</option></select>
+          <select class="fi2" id="kb-kind" onchange="updateKbForm()"><option value="folder">📁 Папка Яндекс Диска</option><option value="text">📝 Текст</option><option value="link">🔗 Ссылка</option><option value="file">📄 Файл</option></select>
           <div id="kb-content-wrap"><label class="fl2">Текст</label><textarea class="fi2" id="kb-content" placeholder="Вставь конспект…"></textarea></div>
           <label class="fl2">Программа (материал будет виден только ученикам этой программы)</label>
           <select class="fi2" id="kb-program"><option value="">Для всех программ</option></select>
@@ -502,8 +546,9 @@ textarea.fi2{resize:vertical;min-height:60px}
         <label class="fl2">Ученик</label>
         <select class="fi2" id="p-student" onchange="loadProgress()"></select>
       </div>
-      <div id="progress-stats"></div>
-      <div class="card" id="prog-editor"><div style="color:var(--mu);font-size:13px">Выберите ученика</div></div>
+      <div id="stats-wrap" class="v24"></div><details><summary>Журнал и ручные отметки по темам</summary>
+      <div id="lesson-journal"></div>
+      <div class="card" id="prog-editor"><div style="color:var(--mu);font-size:13px">Выберите ученика</div></div></details>
     </div>
 
     <!-- ВИДЕОУРОКИ -->
@@ -540,13 +585,13 @@ textarea.fi2{resize:vertical;min-height:60px}
 <!-- ТЕСТЫ PAGE -->
     <div class="page" id="page-tests-admin">
       <div class="chip">Тесты</div>
-      <div class="ptitle">Тесты и проверочные работы</div>
+      <div class="ptitle">Тесты и проверочные работы</div><div class="vrow"><button class="vbtn alt" onclick="by('test-form-card').scrollIntoView({block:'center'});by('test-title').focus()">К конструктору</button></div>
       <div class="two">
         <!-- Список тестов -->
         <div>
           <div class="tabs" style="margin-bottom:12px">
-            <div class="tab active" onclick="switchAdminTestTab('active',this)">📝 Активные</div>
-            <div class="tab" onclick="switchAdminTestTab('done',this)">✅ Завершённые</div>
+            <div class="tab active" onclick="switchAdminTestTab('active',this)">Мои тесты</div>
+            <div class="tab" onclick="switchAdminTestTab('done',this)">Результаты</div><div class="tab" id="waiting24" onclick="switchAdminTestTab('waiting',this)">На проверке</div>
           </div>
           <div id="tests-list-admin"></div>
           <div id="tests-done-admin" style="display:none"></div>
@@ -571,7 +616,11 @@ textarea.fi2{resize:vertical;min-height:60px}
           </div>
           <div id="ts-count" style="font-size:11px;color:var(--mu);margin-top:4px"></div>
           <div style="font-size:11px;color:var(--mu);margin-top:2px">Если не выбрать никого — тест будет виден всем ученикам</div>
-          <label class="fl2">Время (минуты, 0 = без ограничений)</label>
+          <div class="vrow"><select class="vfield" id="assign-class"></select><button class="vbtn alt" onclick="addClass24()">Добавить класс</button></div>
+<label class="fl2">Режим</label><select id="mode24" class="fi2"><option value="exam">Контрольная · оценка после проверки</option><option value="practice">Тренировка · повторы без оценки</option></select>
+<label class="fl2">Сдать до конца дня · МСК (необязательно)</label><input id="deadline24" class="fi2" type="date">
+<label class="vrow"><input id="shuffle24" type="checkbox"> Перемешивать вопросы и варианты</label>
+<label class="fl2">Время (минуты, 0 = без ограничений)</label>
           <input type="number" class="fi2" id="test-time" value="0" min="0">
           <div style="border-top:1.5px solid var(--bdr);margin:14px 0 10px;padding-top:12px">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
@@ -648,6 +697,7 @@ textarea.fi2{resize:vertical;min-height:60px}
   <div class="modal" id="grade-modal-inner"></div>
 </div>
 
+<script src="/static/shared24.js"></script>
 <script>
 const API=''; let TOKEN='', STUDENTS={}, STUDENT_PASSWORDS={};
 let selectedColor='#4a7c59';
@@ -674,6 +724,7 @@ async function aLogin(){
 }
 
 function aLogout(){
+  by("stats24").replaceChildren();progress24=null;
   clearAdminSession();TOKEN='';STUDENTS={};
   clearInterval(chatPollTimer);
   document.getElementById('alog').style.display='flex';
@@ -692,23 +743,121 @@ window.addEventListener('DOMContentLoaded',async()=>{
 });
 
 // ── NAV ───────────────────────────────────────────────
+let agendaRequest=0, agendaKey='';
+const homeVisible=()=>TOKEN && document.getElementById('page-home').classList.contains('active');
+function agendaNode(tag,cls,text){
+  const n=document.createElement(tag);n.className=cls;
+  if(text!=null)n.textContent=text;
+  return n;
+}
+function lessonCount(n){
+  const ending=n%100>=11&&n%100<=14?'занятий':n%10===1?'занятие':[2,3,4].includes(n%10)?'занятия':'занятий';
+  return n+' '+ending;
+}
+function renderAgenda(data){
+  const root=document.getElementById('agenda-days');
+  const fragment=document.createDocumentFragment();
+  document.getElementById('agenda-zone').textContent=data.offset===3?'Время московское':'Время UTC'+(data.offset>=0?'+':'')+data.offset;
+  data.days.forEach(({date,lessons},index)=>{
+    const day=new Date(date+'T12:00:00Z');
+    const section=agendaNode('section','agenda-day card');
+    const head=agendaNode('div','agenda-head');
+    const label=agendaNode('div','');
+    label.append(agendaNode('div','agenda-when',index?'Завтра':'Сегодня'),
+      agendaNode('h2','',day.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})));
+    head.append(label,agendaNode('span','agenda-count',lessonCount(lessons.length)));
+    section.append(head);
+    if(!lessons.length)section.append(agendaNode('div','agenda-empty','Занятий не запланировано'));
+    lessons.forEach(l=>{
+      const row=agendaNode('div','agenda-row');
+      const open=async member=>{
+        if(!STUDENTS[member.name]?.schedule?.some(x=>x.id===member.id))await loadStudents();
+        if(!STUDENTS[member.name]?.schedule?.some(x=>x.id===member.id)){toast('Обновите расписание');return;}
+        openLessonModal(member.name,member.id);
+      };
+      const details=agendaNode('button','agenda-details');
+      details.type='button';
+      details.onclick=()=>open(l.members[0]);
+      const info=agendaNode('span','agenda-info');
+      info.append(agendaNode('strong','',l.members.map(m=>[m.name,m.school_class].filter(Boolean).join(' · ')).join(', ')),
+        agendaNode('span','',[l.subject,l.topic].filter(Boolean).join(' · ')));
+      details.append(agendaNode('span','agenda-time',l.time||'Без времени'),info);
+      row.append(details);
+      if(/^https?:\/\//i.test((l.zoom||'').trim())){
+        const zoom=agendaNode('a','agenda-zoom','Войти в Zoom');
+        zoom.href=l.zoom.trim();zoom.target='_blank';zoom.rel='noopener noreferrer';row.append(zoom);
+      }
+      const more=agendaNode('button','agenda-more','›');
+      more.setAttribute('aria-label','Открыть занятие '+l.time);
+      more.onclick=details.onclick;row.append(more);
+      if(l.members.length>1){
+        const members=agendaNode('div','agenda-members','Открыть для ученика ');
+        l.members.forEach(m=>{
+          const b=agendaNode('button','',m.name);b.onclick=()=>open(m);members.append(b);
+        });
+        row.append(members);
+      }
+      section.append(row);
+    });
+    fragment.append(section);
+  });
+  root.replaceChildren(fragment);
+}
+async function refreshAgenda(){
+  if(!homeVisible())return;
+  const seq=++agendaRequest;
+  const root=document.getElementById('agenda-days');
+  try{
+    const r=await fetch(API+'/api/admin/agenda',{headers:H(),cache:'no-store'});
+    if(!r.ok)throw Error();
+    const data=await r.json();
+    if(seq!==agendaRequest||!homeVisible())return;
+    const key=JSON.stringify(data);
+    if(key!==agendaKey){renderAgenda(data);agendaKey=key;}
+  }catch(e){
+    if(seq!==agendaRequest||!homeVisible())return;
+    agendaKey='';
+    root.textContent='Не удалось загрузить занятия. ';
+    const retry=agendaNode('button','btn btns','Повторить');retry.onclick=refreshAgenda;root.append(retry);
+  }
+}
+setInterval(()=>{if(!document.hidden)refreshAgenda();},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAgenda();});
+
 function nav(id,btn){
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tn').forEach(b=>b.classList.remove('active'));
   document.getElementById('page-'+id).classList.add('active');
   if(btn)btn.classList.add('active');
-  if(id==='finance')loadFinance();
+  if(id==='home')refreshAgenda();
+  if(id==='finance'){loadFinance();suggest24();by('pay-on').value=by('pay-on').max=localDay()}
+  if(id==='knowledge-admin')loadKnowledgeAdmin();
+  if(id==='progress-admin'){by('stats24').replaceChildren();loadProgress()}
   if(id==='tasks-admin'){renderAllTasks();renderReviewTasks();renderDoneTasks();}
   if(id==='grades-admin')renderRecentGrades();
   if(id==='schedule-admin'){renderUpcoming();renderAllPlanned();renderCompleted();}
   if(id==='messages-admin'){loadChat();startChatPoll();}
   if(id==='videos-admin')loadVideos();
-  if(id==='tests-admin'){loadTestsAdmin();fillTestPrograms();}
+  if(id==='tests-admin'){
+    // Сбрасываем на вкладку "Активные" при каждом открытии
+    _adminTestTab='active';
+    document.querySelectorAll('#page-tests-admin .tab').forEach((b,i)=>{
+      b.classList.toggle('active', i===0);
+    });
+    document.getElementById('tests-list-admin').style.display='';
+    document.getElementById('tests-done-admin').style.display='none';
+    fillTestPrograms();
+    loadTestsAdmin();
+  }
   else stopChatPoll();
 }
 
 // ── LOAD ──────────────────────────────────────────────
-async function loadAll(){await loadStudents();await loadPrograms();loadKnowledgeAdmin(true);}
+async function loadAll(){
+  agendaKey='';
+  nav('home',document.getElementById('tab-home'));
+  document.querySelector('.topbar').scrollLeft=0;
+  await loadStudents();await loadPrograms();updateKbForm();loadKnowledgeAdmin(true);}
 
 async function loadStudents(){
   try{
@@ -719,7 +868,7 @@ async function loadStudents(){
     const arr=await rStudents.json(); STUDENTS={};
     arr.forEach(s=>{STUDENTS[s.name]=s;});
     if(rPw.ok){ STUDENT_PASSWORDS = await rPw.json(); }
-    renderStudentsList();fillStudentSelects();renderAdminStats();
+    renderStudentsList();fillStudentSelects();renderAdminStats();refreshAgenda();
     const genSt=document.getElementById('gen-student');
     if(genSt&&genSt.value)fillGenLessons();
   }catch(e){}
@@ -737,7 +886,8 @@ async function fillStudentSelects(){
   const names=Object.keys(STUDENTS);
   ['t-student','g-student','l-student','m-student','p-student','sub-student','pay-student','quick-student','gen-student','complete-student'].forEach(id=>{
     const el=document.getElementById(id);if(!el)return;
-    el.innerHTML=names.map(n=>`<option>${n}</option>`).join('');
+    const previous=el.value;el.innerHTML=names.map(n=>`<option>${esc(n)}</option>`).join('');
+    if(names.includes(previous))el.value=previous;
   });
   const kb=document.getElementById('kb-program');
   if(kb){
@@ -762,7 +912,8 @@ function renderAdminStats(){
 }
 
 function renderStudentsList(){
-  const names=Object.keys(STUDENTS);
+  const names=Object.keys(STUDENTS).filter(n=>!by('filter24').value||STUDENTS[n].school_class===by('filter24').value);
+  if(!names.length&&by('filter24').value){by('stlist').textContent='В этом классе пока нет учеников';return}
   if(!names.length){document.getElementById('stlist').innerHTML='<div class="card" style="color:var(--mu);text-align:center;padding:20px">Учеников пока нет.</div>';return;}
   document.getElementById('stlist').innerHTML=names.map(name=>{
     const s=STUDENTS[name];const init=name.split(' ').map(w=>w[0]).join('');
@@ -772,7 +923,7 @@ function renderStudentsList(){
     return`<div class="stcard" onclick="openStudentCard('${name}')">
       <div class="stav" style="background:${s.color||'#4a7c59'}">${init}</div>
       <div style="flex:1">
-        <div class="stname">${name}</div>
+        <div class="stname">${name} <small>${esc(s.school_class||"")}</small></div>
         <div class="stmeta">
           <span>${s.program||''}</span>
           <span>🔑 ${(STUDENT_PASSWORDS[name]&&STUDENT_PASSWORDS[name].password)||s.password||'1234'}</span>
@@ -800,7 +951,7 @@ async function openStudentCard(name){
     m.innerHTML=`<div class="modal-head">
       <div style="display:flex;align-items:center;gap:11px">
         <div style="width:48px;height:48px;border-radius:50%;background:${d.color||'#4a7c59'};display:flex;align-items:center;justify-content:center;font-family:'Nunito',sans-serif;font-weight:900;font-size:18px;color:#fff;flex-shrink:0">${init}</div>
-        <div><div class="modal-title">${name}</div><div style="font-size:12px;color:var(--mu)">${STUDENTS[name]?.program||''}</div></div>
+        <div><div class="modal-title">${name}</div><div style="font-size:12px;color:var(--mu)">${esc(STUDENTS[name]?.school_class)} · ${esc(STUDENTS[name]?.program)}</div><button class="vbtn alt" onclick="profile24(decodeURIComponent('${encodeURIComponent(name).replaceAll("'","%27")}'))">Редактировать профиль</button></div>
       </div>
       <button class="modal-close" onclick="closeModal('student-modal')">✕</button></div>
     <div class="modal-body">
@@ -840,7 +991,7 @@ async function openStudentCard(name){
       </div>`:''}
       <div style="display:flex;gap:7px;margin-top:14px">
         <button class="btn btnp" style="flex:1" onclick="closeModal('student-modal');quickMsg('${name}')">💬 Написать</button>
-        <button class="btn btns" style="flex:1" onclick="closeModal('student-modal');nav('progress-admin',document.querySelectorAll('.tn')[8]);document.getElementById('p-student').value='${name}';loadProgress()">📈 Прогресс</button>
+        <button class="btn btns" style="flex:1" onclick="closeModal('student-modal');nav('progress-admin',document.getElementById('tab-progress-admin'));document.getElementById('p-student').value='${name}';loadProgress()">📈 Прогресс</button>
       </div>
     </div>`;
     document.getElementById('student-modal').classList.remove('hidden');
@@ -872,12 +1023,11 @@ async function createStudent(){
     subject:document.getElementById('ns-subject').value.trim(),
     program:document.getElementById('ns-program').value,color:selectedColor,
     lesson_price:+document.getElementById('ns-lp').value||0,
-    subscription_price:+document.getElementById('ns-sp').value||0,
-    subscription_lessons:+document.getElementById('ns-sl').value||8
+    school_class:by('ns-class').value
   })});
   if(!r.ok){const e=await r.json();toast('❌ '+e.detail);return;}
-  toast(`✅ «${name}» добавлен!`);document.getElementById('ns-name').value='';
-  await loadStudents();nav('students',document.querySelector('.tn'));
+  toast(`✅ «${name}» добавлен!`);document.getElementById('ns-name').value='';by('ns-class').value='';by('filter24').value='';
+  await loadStudents();nav('students',document.getElementById('tab-students'));
 }
 async function deleteStudent(name){
   if(!confirm(`Удалить «${name}»?`))return;
@@ -901,36 +1051,31 @@ async function loadFinance(){
       <div class="sbox sred"><div class="slbl">Долги</div><div class="sval">${(d.total_debt||0).toFixed(0)}₽</div></div>
       <div class="sbox sb"><div class="slbl">Переплата</div><div class="sval">${(d.total_prepay||0).toFixed(0)}₽</div></div>`;
     const as=document.getElementById('active-subs');
-    as.innerHTML=(d.active_subscriptions||[]).length?d.active_subscriptions.map(s=>{const pct=Math.round(s.lessons_left/s.lessons_total*100);const bc=pct<=25?'critical':pct<=50?'low':'';
-      return`<div style="padding:8px 0;border-bottom:1.5px solid var(--bdr)"><div style="display:flex;justify-content:space-between;margin-bottom:3px"><span style="font-size:12px;font-weight:700">${s.name}</span><span style="font-size:11px;font-weight:700;color:${pct<=25?'var(--red)':pct<=50?'var(--warn)':'var(--g)'}">${s.lessons_left}/${s.lessons_total}</span></div><div class="sub-bar-wrap"><div class="sub-bar-fill ${bc}" style="width:${pct}%"></div></div>${s.lessons_left<=2?'<div style="font-size:10px;color:var(--warn);margin-top:3px">⚠️ Заканчивается!</div>':''}</div>`;}).join('')
+    as.innerHTML=(d.active_subscriptions||[]).length?d.active_subscriptions.map((s,i)=>{const pct=Math.round(s.lessons_left/s.lessons_total*100);const bc=pct<=25?'critical':pct<=50?'low':'';
+      return`<div style="padding:8px 0;border-bottom:1.5px solid var(--bdr)"><div style="display:flex;justify-content:space-between;margin-bottom:3px"><span style="font-size:12px;font-weight:700">${s.name}</span><span style="font-size:11px;font-weight:700;color:${pct<=25?'var(--red)':pct<=50?'var(--warn)':'var(--g)'}">${s.lessons_left}/${s.lessons_total} · ${pretty(s.paid_on)}</span></div>${payment24(s,i)}<div class="sub-bar-wrap"><div class="sub-bar-fill ${bc}" style="width:${pct}%"></div></div>${s.lessons_left<=2?'<div style="font-size:10px;color:var(--warn);margin-top:3px">⚠️ Заканчивается!</div>':''}</div>`;}).join('')
       :'<div style="color:var(--mu);font-size:13px">Нет активных абонементов</div>';
+    if(d.unpaid?.length)as.innerHTML+='<div class="vbox"><b>Закрытые без оплаты</b>'+d.unpaid.map((x,i)=>`<div class="vline">${esc(x.name)} · ${x.price} ₽ · ${esc(x.date)}${payment24(x,i+d.active_subscriptions.length)}</div>`).join('')+'</div>';
     document.getElementById('debtors-list').innerHTML=(d.debtors||[]).length?(d.debtors||[]).map(x=>`<div class="fin-row"><span style="font-size:13px;font-weight:600">${x.name}</span><span style="font-family:'Nunito',sans-serif;font-size:15px;font-weight:900;color:var(--red);margin-left:auto">${x.debt.toFixed(0)}₽</span></div>`).join(''):'<div style="color:var(--g);font-size:13px;font-weight:600">✅ Долгов нет!</div>';
     const hist=d.monthly_history||{};const keys=Object.keys(hist).sort().slice(-6);
     const vals=keys.map(k=>hist[k].revenue||0);const max=Math.max(...vals,1);
     const mons={1:'янв',2:'фев',3:'мар',4:'апр',5:'май',6:'июн',7:'июл',8:'авг',9:'сен',10:'окт',11:'ноя',12:'дек'};
     document.getElementById('revenue-chart').innerHTML=keys.map((k,i)=>{const[,m]=k.split('-');const h=Math.round((vals[i]/max)*55)+4;return`<div class="bar-col"><div class="bar-val">${vals[i]>0?(vals[i]/1000).toFixed(0)+'к':''}</div><div class="bar-rect" style="height:${h}px"></div><div class="bar-label">${mons[+m]}</div></div>`;}).join('');
     const rp=[];Object.entries(STUDENTS).forEach(([n,s])=>(s.payments||[]).slice(0,2).forEach(p=>rp.push({name:n,...p})));
-    document.getElementById('recent-payments').innerHTML=rp.slice(0,6).map(p=>`<div class="fin-row"><div><div style="font-size:11px;font-weight:700;color:var(--g)">${p.name}</div><div style="font-size:10px;color:var(--mu)">${p.type} · ${p.date}</div></div><div style="font-family:'Nunito',sans-serif;font-size:14px;font-weight:900;color:var(--g);margin-left:auto">+${(p.amount||0).toFixed(0)}₽</div></div>`).join('')||'<div style="color:var(--mu);font-size:13px">Оплат пока нет</div>';
+    document.getElementById('recent-payments').innerHTML=rp.sort((a,b)=>(b.date?.length===10?b.date.split('.').reverse().join(''):'').localeCompare(a.date?.length===10?a.date.split('.').reverse().join(''):'' )).slice(0,6).map(p=>`<div class="fin-row"><div><div style="font-size:11px;font-weight:700;color:var(--g)">${p.name}</div><div style="font-size:10px;color:var(--mu)">${p.type} · ${p.date}</div></div><div style="font-family:'Nunito',sans-serif;font-size:14px;font-weight:900;color:var(--g);margin-left:auto">+${(p.amount||0).toFixed(0)}₽</div></div>`).join('')||'<div style="color:var(--mu);font-size:13px">Оплат пока нет</div>';
   }catch(e){}
-}
-async function createSub(){
-  const student=document.getElementById('sub-student').value;
-  const lessons=+document.getElementById('sub-lessons').value||8;
-  const price=+document.getElementById('sub-price').value||0;
-  const paid=document.getElementById('sub-paid').value==='true';
-  const note=document.getElementById('sub-note').value.trim();
-  const r=await fetch(`${API}/api/admin/subscription`,{method:'POST',headers:H(),body:JSON.stringify({student,lessons,price,paid,note})});
-  if(r.ok){toast(`📦 Абонемент создан для ${student}`);await loadStudents();loadFinance();}
 }
 async function addPayment(){
   const student=document.getElementById('pay-student').value;
   const amount=+document.getElementById('pay-amount').value;if(!amount){toast('⚠️ Введи сумму');return;}
   const payment_type=document.getElementById('pay-type').value;
-  const r=await fetch(`${API}/api/admin/payment`,{method:'POST',headers:H(),body:JSON.stringify({student,amount,payment_type,note:''})});
-  if(r.ok){toast(`💰 ${amount}₽ зафиксировано`);document.getElementById('pay-amount').value='';await loadStudents();loadFinance();}
+  const r=await fetch(`${API}/api/admin/payment`,{method:'POST',headers:H(),body:JSON.stringify({student,amount,payment_type,paid_on:by('pay-on').value||null,note:''})});
+  if(!r.ok)return toast("Проверьте дату и сумму");
+  if(r.ok){by("pay-on").value=localDay();toast(`💰 ${amount}₽ зафиксировано`);document.getElementById('pay-amount').value='';await loadStudents();loadFinance();}
 }
-async function qConduct(){const student=document.getElementById('quick-student').value;const r=await fetch(`${API}/api/admin/conduct-lesson`,{method:'POST',headers:H(),body:JSON.stringify({student})});if(r.ok){const d=await r.json();qRes('✅ '+d.message);await loadStudents();loadFinance();}}
-async function qCancel(){const student=document.getElementById('quick-student').value;if(!confirm(`Отменить урок у «${student}»?`))return;const r=await fetch(`${API}/api/admin/cancel-lesson`,{method:'POST',headers:H(),body:JSON.stringify({student})});if(r.ok){const d=await r.json();qRes('↩️ '+d.message,'var(--warn)');await loadStudents();loadFinance();}}
+let _qBusy=false;
+async function qConduct(){if(_qBusy)return;_qBusy=true;try{const student=document.getElementById('quick-student').value;const r=await fetch(`${API}/api/admin/conduct-lesson`,{method:'POST',headers:H(),body:JSON.stringify({student})});if(r.ok){const d=await r.json();qRes((d.ok?'✅ ':'⚠️ ')+d.message,d.ok?undefined:'var(--warn)');await loadStudents();renderUpcoming();renderAllPlanned();renderCompleted();loadFinance();}}finally{_qBusy=false;}}
+async function qCancel(){if(_qBusy)return;const student=document.getElementById('quick-student').value;if(!confirm(`Вернуть 1 урок в абонемент «${student}»? (расписание не меняется)`))return;_qBusy=true;try{const r=await fetch(`${API}/api/admin/cancel-lesson`,{method:'POST',headers:H(),body:JSON.stringify({student})});if(r.ok){const d=await r.json();qRes('↩️ '+d.message,'var(--warn)');await loadStudents();renderUpcoming();renderAllPlanned();renderCompleted();loadFinance();}}finally{_qBusy=false;}}
+async function qAdjust(){const student=document.getElementById('quick-student').value;const sub=STUDENTS[student]?.current_sub;if(!sub){qRes('⚠️ У ученика нет активного абонемента','var(--warn)');return;}const v=document.getElementById('quick-left').value;if(v===''){qRes('⚠️ Впиши новое число оставшихся занятий','var(--warn)');return;}if(!confirm(`«${student}»: остаток занятий было ${sub.lessons_left} из ${sub.lessons_total}, станет ${v}. Исправить?`))return;const r=await fetch(`${API}/api/admin/adjust-lessons`,{method:'POST',headers:H(),body:JSON.stringify({student,lessons_left:+v})});const d=await r.json().catch(()=>({}));if(r.ok){qRes('🔧 '+d.message);document.getElementById('quick-left').value='';await loadStudents();loadFinance();}else qRes('⚠️ '+(d.detail||'Ошибка'),'var(--warn)');}
 async function qWriteOff(){const student=document.getElementById('quick-student').value;const bal=STUDENTS[student]?.balance||0;if(bal>=0){qRes('✅ Долгов нет');return;}if(!confirm(`Списать долг ${(-bal).toFixed(0)}₽ у «${student}»?`))return;const r=await fetch(`${API}/api/admin/writeoff-debt`,{method:'POST',headers:H(),body:JSON.stringify({student})});if(r.ok){const d=await r.json();qRes('💸 '+d.message,'var(--gold)');toast(d.message);await loadStudents();loadFinance();}}
 function qRes(msg,color='var(--g)'){const el=document.getElementById('q-result');el.style.color=color;el.textContent=msg;setTimeout(()=>el.textContent='',4000);}
 
@@ -1259,6 +1404,11 @@ async function deleteGrade(name,idx){
 let lessonGroupMembers = [];
 let lessonType = 'individual';
 
+function toggleRecurringWeeks(cb){
+  const block = document.getElementById('recurring-weeks-block');
+  if(block) block.style.display = cb.checked ? '' : 'none';
+}
+
 function setLessonType(type){
   lessonType = type;
   document.getElementById('l-individual-block').style.display = type==='individual'?'':'none';
@@ -1306,6 +1456,7 @@ async function addLesson(){
   const topic=document.getElementById('l-topic').value.trim();
   const zoom_link=document.getElementById('l-zoom').value.trim();
   const recurring=document.getElementById('l-recurring').checked;
+  const recurringWeeks=recurring?(+document.getElementById('l-recurring-weeks').value||4):0;
   if(!day||!time||!subject){toast('⚠️ Заполни день, время и предмет');return;}
 
   // Групповое занятие
@@ -1313,12 +1464,13 @@ async function addLesson(){
     if(lessonGroupMembers.length < 2){toast('⚠️ Добавь минимум 2 участников');return;}
     const r=await fetch(`${API}/api/admin/lesson`,{method:'POST',headers:H(),
       body:JSON.stringify({student:lessonGroupMembers[0],day,time,subject,topic,
-        color:'#4a7c59',zoom_link,recurring,group_students:lessonGroupMembers})});
+        color:'#4a7c59',zoom_link,recurring,recurring_weeks:recurringWeeks,group_students:lessonGroupMembers})});
     if(r.ok){
       toast(`📅 Групповое занятие добавлено: ${lessonGroupMembers.join(', ')}`);
       document.getElementById('l-day').value='';document.getElementById('l-time').value='';
       document.getElementById('l-topic').value='';document.getElementById('l-zoom').value='';
       document.getElementById('l-recurring').checked=false;
+      document.getElementById('recurring-weeks-block').style.display='none';
       lessonGroupMembers=[]; document.getElementById('l-group-chosen').innerHTML='';
       setLessonType('individual');
       await loadStudents();renderUpcoming();renderAllPlanned();renderCompleted();
@@ -1327,10 +1479,10 @@ async function addLesson(){
   }
 
   // Индивидуальное занятие
-  const r=await fetch(`${API}/api/admin/lesson`,{method:'POST',headers:H(),body:JSON.stringify({student,day,time,subject,topic,color:STUDENTS[student]?.color||'#4a7c59',zoom_link,recurring})});
+  const r=await fetch(`${API}/api/admin/lesson`,{method:'POST',headers:H(),body:JSON.stringify({student,day,time,subject,topic,color:STUDENTS[student]?.color||'#4a7c59',zoom_link,recurring,recurring_weeks:recurringWeeks})});
   if(r.ok){
     toast(`📅 Занятие добавлено для ${student}`);
-    document.getElementById('l-day').value='';document.getElementById('l-time').value='';document.getElementById('l-topic').value='';document.getElementById('l-zoom').value='';document.getElementById('l-recurring').checked=false;
+    document.getElementById('l-day').value='';document.getElementById('l-time').value='';document.getElementById('l-topic').value='';document.getElementById('l-zoom').value='';document.getElementById('l-recurring').checked=false;document.getElementById('recurring-weeks-block').style.display='none';
     await loadStudents();renderUpcoming();renderAllPlanned();renderCompleted();
   }
 }
@@ -1430,7 +1582,7 @@ function renderCompleted(){
       .slice(-10).forEach(l=>items.push({studentName,...l}));
   });
   // Сортируем по дате завершения (новые сверху)
-  items.sort((a,b)=>(b.completed_date||'').localeCompare(a.completed_date||''));
+  items.sort((a,b)=>(b.marked_at||'').localeCompare(a.marked_at||''));
   document.getElementById('completed-lessons').innerHTML=items.length
     ?items.map(l=>{
         const cls=l.status==='completed'?'ls-completed':l.status==='cancelled'?'ls-cancelled':'ls-transferred';
@@ -1510,7 +1662,12 @@ function selectGrade(g){
   const lbl=document.getElementById('grade-label');if(lbl)lbl.textContent=selectedGrade?'Оценка '+selectedGrade:'не ставить';
 }
 
+let _lessonBusy=false;
 async function doCompleteLesson(action){
+  if(_lessonBusy)return;_lessonBusy=true;
+  try{ await _doCompleteLesson(action); } finally { _lessonBusy=false; }
+}
+async function _doCompleteLesson(action){
   const topic=document.getElementById('lm-topic')?.value.trim()||'';
   const materials=document.getElementById('lm-materials')?.value.trim()||'';
   const comment=document.getElementById('lm-comment')?.value.trim()||'';
@@ -1523,7 +1680,8 @@ async function doCompleteLesson(action){
   const r=await fetch(`${API}/api/admin/lesson/${encodeURIComponent(currentLessonStudent)}/${currentLessonId}/complete`,
     {method:'PATCH',headers:{'X-Admin-Token':TOKEN},body:fd});
   if(r.ok){
-    const msg=action==='completed'?'✅ Урок проведён!':'❌ Урок отменён';
+    const dd=await r.json().catch(()=>({}));
+    const msg=dd.already?('ℹ️ '+dd.message):(action==='completed'?'✅ Урок проведён!':'❌ Урок отменён');
     toast(msg);closeModal('lesson-modal');await loadStudents();renderUpcoming();renderAllPlanned();renderCompleted();
   }
 }
@@ -1541,7 +1699,8 @@ async function doTransferLesson(){
 function updateKbForm(){
   const kind=document.getElementById('kb-kind')?.value||'text';
   const wrap=document.getElementById('kb-content-wrap');if(!wrap)return;
-  if(kind==='text')wrap.innerHTML='<label class="fl2">Текст</label><textarea class="fi2" id="kb-content" placeholder="Вставь конспект…"></textarea>';
+  if(kind==='folder')wrap.innerHTML='<label class="fl2">Ссылка на папку</label><input class="fi2" id="kb-content" type="url" placeholder="https://disk.yandex.ru/d/…"><small class="vnote">В Яндекс Диске откройте доступ на просмотр по ссылке. Скопируйте ссылку из меню «Поделиться».</small>';
+  else if(kind==='text')wrap.innerHTML='<label class="fl2">Текст</label><textarea class="fi2" id="kb-content" placeholder="Вставь конспект…"></textarea>';
   else if(kind==='link')wrap.innerHTML='<label class="fl2">Ссылка</label><input class="fi2" id="kb-content" placeholder="https://youtube.com/…">';
   else wrap.innerHTML=`<label class="fl2">Файл</label><div class="file-drop" id="kfdrop" onclick="document.getElementById('kffile').click()" ondragover="event.preventDefault();this.classList.add('drag')" ondragleave="this.classList.remove('drag')" ondrop="handleKbDrop(event)"><input type="file" id="kffile" onchange="showKbFile(this)" style="display:none"><div style="font-size:12px;color:var(--mu)">Перетащи или <strong style="color:var(--g)">выбери файл</strong></div><div id="kfchosen" style="font-size:11px;color:var(--gd);margin-top:5px"></div></div>`;
 }
@@ -1559,18 +1718,18 @@ async function addKnowledge(){
   if(kind==='file'){const ff=document.getElementById('kffile');if(ff&&ff.files[0])fd.append('file',ff.files[0]);fd.append('content','');}
   else fd.append('content',document.getElementById('kb-content')?.value||'');
   const r=await fetch(`${API}/api/admin/knowledge`,{method:'POST',headers:{'X-Admin-Token':TOKEN},body:fd});
-  if(r.ok){toast('✅ Материал загружен!');document.getElementById('kb-title').value='';document.getElementById('kb-subj').value='';loadKnowledgeAdmin();}
-  else toast('❌ Ошибка загрузки');
+  if(r.ok){toast('✅ Материал загружен!');document.getElementById('kb-title').value='';document.getElementById('kb-subj').value='';by('kb-codeword').value='';updateKbForm();loadKnowledgeAdmin();}
+  else toast((await r.json()).detail||'Ошибка загрузки');
 }
 
 async function loadKnowledgeAdmin(countOnly=false){
   try{
-    const r=await fetch(`${API}/api/knowledge`);const items=await r.json();
+    const r=await fetch(`${API}/api/knowledge`,{headers:H()});const items=await r.json();
     if(countOnly)return;
     const list=document.getElementById('kb-list');if(!list)return;
     if(!items.length){list.innerHTML='<div style="color:var(--mu);font-size:13px">Материалов пока нет</div>';return;}
     list.innerHTML=items.map(item=>{
-      const ico=item.kind==='link'?'🎬':item.kind==='file'?'📄':'📝';
+      const ico=item.kind==='folder'?'📁':item.kind==='link'?'🎬':item.kind==='file'?'📄':'📝';
       const bg=item.kind==='link'?'#fdf5e0':item.kind==='file'?'#e8f5ea':'#e8f0fb';
       const isPdf = item.file_url&&(item.file_url.toLowerCase().includes('.pdf')||(item.file_name||'').toLowerCase().includes('.pdf'));
       return`<div style="background:var(--milk);border:1.5px solid var(--bdr);border-radius:10px;padding:11px 13px;margin-bottom:8px;display:flex;align-items:flex-start;gap:10px">
@@ -1578,7 +1737,7 @@ async function loadKnowledgeAdmin(countOnly=false){
         <div style="flex:1;min-width:0">
           <div style="font-size:13px;font-weight:700;margin-bottom:2px">${item.title}</div>
           <div style="font-size:10px;color:var(--mu);margin-bottom:5px">${item.subject||''} · ${item.date||''} ${item.program?'· '+item.program:''} ${item.codeword?'· 🔑 код':''}</div>
-          ${item.content&&item.kind==='link'?`<a href="${item.content}" target="_blank" style="font-size:11px;color:var(--blue);font-weight:600;display:block;margin-bottom:3px">🔗 Открыть ссылку</a>`:''}
+          ${item.content&&['link','folder'].includes(item.kind)?`<a href="${esc(item.content)}" rel="noopener noreferrer" target="_blank" style="font-size:11px;color:var(--blue);font-weight:600;display:block;margin-bottom:3px">${item.kind==="folder"?"Открыть на Яндекс Диске":"Открыть ссылку"}</a>`:''}
           ${item.file_url?`<a href="${item.file_url}" target="_blank" style="font-size:11px;color:${isPdf?'#c0392b':'var(--g)'};font-weight:600;display:block">${isPdf?'📕 Открыть PDF':'📥 Скачать файл'}</a>`:''}
           ${item.content&&item.kind==='text'?`<div style="font-size:12px;color:var(--im)">${item.content.slice(0,80)}${item.content.length>80?'…':''}</div>`:''}
         </div>
@@ -1589,7 +1748,7 @@ async function loadKnowledgeAdmin(countOnly=false){
 async function deleteKb(id){await fetch(`${API}/api/admin/knowledge/${id}`,{method:'DELETE',headers:H()});toast('🗑 Удалено');loadKnowledgeAdmin();}
 
 // ── MESSAGES ──────────────────────────────────────────
-function quickMsg(name){document.getElementById('m-student').value=name;nav('messages-admin',document.querySelectorAll('.tn')[7]);loadChat();}
+function quickMsg(name){document.getElementById('m-student').value=name;nav('messages-admin',document.getElementById('tab-messages-admin'));loadChat();}
 
 function startChatPoll(){
   clearInterval(chatPollTimer);
@@ -1601,7 +1760,7 @@ function stopChatPoll(){clearInterval(chatPollTimer);}
 
 async function loadChatSilent(){
   const name=document.getElementById('m-student')?.value;if(!name)return;
-  try{const r=await fetch(`${API}/api/student/${encodeURIComponent(name)}`);if(r.ok){const s=await r.json();STUDENTS[name]={...STUDENTS[name],...s};renderChat(name);}}catch(e){}
+  try{const r=await fetch(`${API}/api/student/${encodeURIComponent(name)}`,{headers:H()});if(r.ok){const s=await r.json();STUDENTS[name]={...STUDENTS[name],...s};renderChat(name);}}catch(e){}
 }
 
 function loadChat(){
@@ -1655,30 +1814,44 @@ async function sendMsg(){
 }
 
 // ── PROGRESS ──────────────────────────────────────────
+
+// ── ЖУРНАЛ ЗАНЯТИЙ (новые по дате занятия, старые по дате отметки) ──
+function lessonJournalHtml(schedule, title){
+  // Новые занятия: дата занятия (lesson_date). Старые: дата, когда нажали кнопку (completed_date, dd.mm).
+  const today=new Date();
+  const legacyIso=dm=>{const m=/^(\d{1,2})\.(\d{1,2})$/.exec(dm||'');if(!m)return '';
+    let y=today.getFullYear();const d=new Date(y,+m[2]-1,+m[1]);if(d>new Date(today.getTime()+86400000))y--;
+    return `${y}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`;};
+  const fmt=iso=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||'');return m?`${m[3]}.${m[2]}.${m[1]}`:(iso||'');};
+  const items=(schedule||[]).filter(l=>l.status==='completed'||l.status==='cancelled').map(l=>{
+    const isNew=!!l.lesson_date;
+    return {...l,_new:isNew,_iso:isNew?l.lesson_date:legacyIso(l.completed_date),_shown:isNew?fmt(l.lesson_date):(l.completed_date||'')};
+  }).sort((a,b)=>(b._iso+(b.time||'')).localeCompare(a._iso+(a.time||'')));
+  const done=items.filter(l=>l.status==='completed').length, canc=items.length-done;
+  if(!items.length) return `<div class="card" style="max-width:800px;margin-top:14px"><div class="ctitle">${title}</div>
+    <div style="color:var(--mu);font-size:12px">Здесь появятся проведённые и отменённые занятия.</div></div>`;
+  return `<div class="card" style="max-width:800px;margin-top:14px">
+    <div class="ctitle">${title} <span style="font-size:11px;color:var(--mu);font-weight:600">· проведено ${done} · отменено ${canc}</span></div>
+    ${items.map(l=>{const ok=l.status==='completed';
+      return `<div style="padding:8px 0;border-bottom:1.5px solid var(--bdr);display:flex;align-items:center;gap:9px">
+        <div style="min-width:86px"><div style="font-size:12px;font-weight:700;color:var(--ink)">${l._shown}</div>
+          ${l._new?'':'<div style="font-size:9px;color:var(--mu)">дата отметки</div>'}</div>
+        <div style="flex:1"><div style="font-size:12px;font-weight:600">${l.name||''} <span style="color:var(--mu);font-weight:500">· ${l.time||''}</span></div>
+          ${l.completed_topic||l.topic?`<div style="font-size:11px;color:var(--mu)">📖 ${l.completed_topic||l.topic}</div>`:''}</div>
+        <span style="font-size:10px;font-weight:700;padding:3px 9px;border-radius:99px;${ok?'background:#e6f2ea;color:#2f6b45':'background:#fdecea;color:#b3382c'}">${ok?'✅ Проведено':'❌ Отменено'}</span>
+      </div>`;}).join('')}
+  </div>`;
+}
 async function loadProgress(){
   const name=document.getElementById('p-student').value;
-  const s=STUDENTS[name];if(!s)return;
+  const s=STUDENTS[name];if(!s){by('stats24').textContent='Сначала добавьте ученика';by('lesson-journal').replaceChildren();by('prog-editor').replaceChildren();return;}
+  const jw=document.getElementById('lesson-journal');if(jw)jw.innerHTML=lessonJournalHtml(s.schedule,'📅 Журнал занятий');
 
-  // Загружаем статистику
   try{
-    const r=await fetch(`${API}/api/admin/student-stats/${encodeURIComponent(name)}`,{headers:H()});
-    const stats=await r.json();
-    document.getElementById('progress-stats').innerHTML=`
-      <div class="srow" style="max-width:800px;margin-bottom:14px;grid-template-columns:repeat(3,1fr)">
-        <div class="sbox sg"><div class="slbl">Проведено</div><div class="sval">${stats.lessons_completed}</div><div class="snote">уроков</div></div>
-        <div class="sbox so"><div class="slbl">Отменено</div><div class="sval">${stats.lessons_cancelled}</div><div class="snote">перенесено: ${stats.lessons_transferred}</div></div>
-        <div class="sbox sgo"><div class="slbl">ДЗ выполнено</div><div class="sval">${stats.tasks_done}</div><div class="snote">акт: ${stats.tasks_active} · пров: ${stats.tasks_review}</div></div>
-      </div>
-      ${stats.avg_grade?`<div class="card" style="max-width:800px;margin-bottom:14px">
-        <div class="ctitle">📊 Средняя оценка: <span style="color:var(--gd)">${stats.avg_grade}</span></div>
-        ${stats.grades.slice(0,10).map(g=>`<div style="padding:7px 0;border-bottom:1px solid var(--gp);display:flex;gap:8px;align-items:center">
-          <span style="font-size:16px">${g.g===5?'🟢':g.g===4?'🟡':g.g===3?'🟠':'🔴'}</span>
-          <div><div style="font-size:12px;font-weight:600">${g.t}</div><div style="font-size:10px;color:var(--mu)">${g.s} · ${g.tp} · ${g.d}</div></div>
-          <span style="margin-left:auto;font-family:'Nunito',sans-serif;font-size:15px;font-weight:900;color:var(--gd)">${g.g}</span>
-        </div>`).join('')}
-      </div>`:''}`;
-  }catch(e){}
-
+    const [live,videos]=await Promise.all([json24('/api/student/'+encodeURIComponent(name),{headers:H()}),json24('/api/videos')]);
+    if(by('p-student').value!==name)return;
+    progress24=live;library24=videos;update24();
+  }catch(e){by('stats24').textContent=e.message}
   const prog=s.progress||[];
   if(!prog.length){document.getElementById('prog-editor').innerHTML='<div class="card"><div style="color:var(--mu);font-size:13px">Нет тем в программе</div></div>';return;}
   document.getElementById('prog-editor').innerHTML=`<div class="card">
@@ -1821,8 +1994,8 @@ function switchAdminTestTab(tab, btn){
   document.querySelectorAll('#page-tests-admin .tab').forEach(b=>b.classList.remove('active'));
   if(btn) btn.classList.add('active');
   document.getElementById('tests-list-admin').style.display = tab==='active'?'':'none';
-  document.getElementById('tests-done-admin').style.display = tab==='done'?'':'none';
-  if(tab==='done') renderTestsDone(_allAdminTests);
+  document.getElementById('tests-done-admin').style.display = tab!=='active'?'':'none';
+  loadTestsAdmin();
 }
 
 function fillTestPrograms(){
@@ -1877,8 +2050,7 @@ async function loadTestsAdmin(){
   try{
     const r = await fetch(`${API}/api/admin/tests`, {headers:H()});
     _allAdminTests = await r.json();
-    if(_adminTestTab==='done') renderTestsDone(_allAdminTests);
-    else renderTestsAdmin(_allAdminTests);
+    renderTestsDone(_allAdminTests);renderTestsAdmin(_allAdminTests.filter(t=>!t.archived));
   }catch(e){
     const el = document.getElementById('tests-list-admin');
     if(el) el.innerHTML='<div class="card" style="color:var(--red)">Ошибка загрузки</div>';
@@ -1906,7 +2078,7 @@ function renderTestsAdmin(tests){
             · ${t.questions_count} вопр.
             · ${t.created||''}
           </div>
-          ${doneCount ? `<div style="font-size:11px;color:var(--ok);margin-top:3px">✅ Сдали: ${doneCount}</div>` : ''}
+          ${doneCount ? `<div style="font-size:11px;color:var(--ok);margin-top:3px">Попыток: ${doneCount}</div>` : ''}
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0">
           <button class="btn btns" onclick="editTestAdmin(${t.id})" style="font-size:11px;padding:6px 10px">✏️</button>
@@ -1915,109 +2087,6 @@ function renderTestsAdmin(tests){
       </div>
     </div>`;
   }).join('');
-}
-
-function renderTestsDone(tests){
-  const el = document.getElementById('tests-done-admin'); if(!el) return;
-  // Собираем все результаты всех тестов
-  const allResults = [];
-  tests.forEach(t => {
-    (t.results||[]).forEach(r => {
-      allResults.push({
-        ...r,
-        testTitle: t.title,
-        testSubject: t.subject||'',
-        testId: t.id
-      });
-    });
-  });
-  allResults.sort((a,b) => (b.date||'').localeCompare(a.date||''));
-
-  if(!allResults.length){
-    el.innerHTML=`<div class="card" style="color:var(--mu);font-size:13px;padding:16px">
-      Завершённых тестов пока нет.<br>
-      <span style="font-size:11px">Ученики ещё не сдавали тесты.</span>
-    </div>`;
-    return;
-  }
-
-  el.innerHTML = allResults.map((r,idx)=>{
-    const isPending = r.status === 'pending';
-    const gradeColor = r.grade>=4?'var(--gd)':'#e74c3c';
-    const gradeBg = r.grade>=4?'var(--gl)':'rgba(231,76,60,.1)';
-    return `<div class="card" style="margin-bottom:12px" id="test-result-card-${idx}">
-      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
-        <div style="width:46px;height:46px;border-radius:50%;background:${isPending?'var(--milk)':gradeBg};
-          display:flex;align-items:center;justify-content:center;
-          font-size:${isPending?'20px':'22px'};font-weight:800;
-          color:${isPending?'var(--mu)':gradeColor};flex-shrink:0">
-          ${isPending?'⏳':r.grade}
-        </div>
-        <div style="flex:1">
-          <div style="font-size:14px;font-weight:700">${r.student}</div>
-          <div style="font-size:12px;color:var(--mu)">${r.testTitle}${r.testSubject?' · '+r.testSubject:''}</div>
-          <div style="font-size:11px;color:var(--mu)">${r.correct||0} из ${r.total||0} · ${r.score||0}% · ${r.date||''}</div>
-          ${isPending?`<span style="font-size:11px;background:#fff8e1;color:#f57f17;padding:2px 8px;border-radius:99px;font-weight:600">⏳ Ожидает проверки</span>`
-            :`<span style="font-size:11px;background:var(--gl);color:var(--gd);padding:2px 8px;border-radius:99px;font-weight:600">✅ Оценка принята</span>`}
-        </div>
-        <div style="display:flex;flex-direction:column;gap:6px;flex-shrink:0">
-          ${isPending?`
-            <button onclick="acceptTestResult('${r.student}',${r.testId},${idx})"
-              style="background:var(--g);color:#fff;border:none;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">
-              ✅ Принять
-            </button>
-            <button onclick="rejectTestResult('${r.student}',${r.testId},${idx})"
-              style="background:rgba(231,76,60,.1);color:#e74c3c;border:1.5px solid rgba(231,76,60,.3);border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">
-              🔄 Вернуть
-            </button>`:`
-            <button onclick="rejectTestResult('${r.student}',${r.testId},${idx})"
-              style="background:var(--milk);color:var(--mu);border:1.5px solid var(--bdr);border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">
-              🔄 Пересдача
-            </button>`}
-        </div>
-      </div>
-      <details>
-        <summary style="cursor:pointer;color:var(--blue);font-size:12px;font-weight:600;margin-bottom:8px;padding:6px 0">
-          Посмотреть разбор ответов →
-        </summary>
-        ${(r.results||[]).map((q,i)=>`
-          <div style="padding:9px;border-radius:8px;margin-bottom:6px;
-            background:${q.is_correct?'rgba(45,106,79,.07)':'rgba(231,76,60,.07)'}">
-            <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:var(--ink)">
-              ${q.is_correct?'✅':'❌'} ${i+1}. ${q.question}
-            </div>
-            ${(q.options||[]).map((opt,oi)=>`
-              <div style="font-size:11px;padding:4px 8px;border-radius:6px;margin-bottom:3px;
-                background:${oi===q.correct_answer?'rgba(45,106,79,.15)':oi===q.user_answer&&!q.is_correct?'rgba(231,76,60,.15)':''}">
-                ${oi===q.correct_answer?'✅ Верно:':oi===q.user_answer&&!q.is_correct?'❌ Ответ:':'○'} ${opt}
-              </div>`).join('')}
-          </div>`).join('')}
-      </details>
-    </div>`;
-  }).join('');
-}
-
-async function acceptTestResult(studentName, testId, cardIdx){
-  const r = await fetch(`${API}/api/admin/test-result/${encodeURIComponent(studentName)}/${testId}/accept`,
-    {method:'POST',headers:H()});
-  if(r.ok){
-    toast(`✅ Оценка принята для ${studentName}`);
-    await loadTestsAdmin();
-  } else {
-    toast('❌ Ошибка');
-  }
-}
-
-async function rejectTestResult(studentName, testId, cardIdx){
-  if(!confirm(`Вернуть тест на пересдачу ученику ${studentName}?\nРезультат будет удалён.`)) return;
-  const r = await fetch(`${API}/api/admin/test-result/${encodeURIComponent(studentName)}/${testId}/reject`,
-    {method:'POST',headers:H()});
-  if(r.ok){
-    toast(`🔄 Тест возвращён на пересдачу`);
-    await loadTestsAdmin();
-  } else {
-    toast('❌ Ошибка');
-  }
 }
 
 function tqRender(){
@@ -2043,15 +2112,7 @@ function tqRender(){
         🖼 Картинка к вопросу
         <input type="file" accept="image/*" style="display:none" onchange="uploadQImg(${qi},this)">
       </label>
-      <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--mu);margin-bottom:6px">Варианты (⭕ = правильный)</div>
-      ${q.options.map((opt,oi)=>`
-        <div style="display:flex;align-items:center;gap:7px;margin-bottom:6px">
-          <input type="radio" name="tq${qi}" ${q.correct===oi?'checked':''}
-            onchange="_tq[${qi}].correct=${oi}"
-            style="width:16px;height:16px;flex-shrink:0;accent-color:var(--g)">
-          <input class="fi2" placeholder="Вариант ${oi+1}" value="${opt.replace(/"/g,'&quot;')}"
-            oninput="_tq[${qi}].options[${oi}]=this.value" style="flex:1;margin:0">
-        </div>`).join('')}
+      ${question24(q,qi)}
     </div>`).join('');
 }
 
@@ -2066,21 +2127,16 @@ async function uploadQImg(qi, inp){
   try{
     const r=await fetch(`${API}/api/admin/upload-image`,{method:'POST',headers:{'X-Admin-Token':TOKEN},body:fd});
     if(r.ok){const d=await r.json();_tq[qi].image_url=d.url;tqRender();}
-    else{_tq[qi].image_url=URL.createObjectURL(inp.files[0]);tqRender();}
-  }catch(e){_tq[qi].image_url=URL.createObjectURL(inp.files[0]);tqRender();}
+    else{toast('Не удалось загрузить картинку');}
+  }catch(e){toast('Не удалось загрузить картинку');}
 }
 
 async function saveTest(){
   const title = document.getElementById('test-title').value.trim();
   if(!title){toast('⚠️ Введи название теста');return;}
   if(!_tq.length){toast('⚠️ Добавь хотя бы один вопрос');return;}
-  for(let i=0;i<_tq.length;i++){
-    const q=_tq[i];
-    if(!q.text.trim()){toast(`⚠️ Заполни текст вопроса ${i+1}`);return;}
-    const filled = q.options.filter(o=>o.trim());
-    if(filled.length<2){toast(`⚠️ Вопрос ${i+1}: нужно минимум 2 варианта`);return;}
-  }
-  const btn = document.querySelector('#test-form-card .btn.btnp');
+  let questions;try{questions=_tq.map(pack24)}catch(e){toast(e.message);return}
+  const btn = document.querySelector('[onclick="saveTest()"]');
   // Предупреждение если никто не назначен
   if(_testStudents.length === 0){
     const confirmed = confirm(
@@ -2098,10 +2154,7 @@ async function saveTest(){
     description: document.getElementById('test-desc').value.trim(),
     assigned_to: _testStudents.length===0 ? '' : _testStudents.length===1 ? _testStudents[0] : _testStudents,
     time_limit: +document.getElementById('test-time').value||0,
-    questions: _tq.map(q=>({
-      text:q.text, correct:q.correct, image_url:q.image_url||'',
-      options: q.options.filter(o=>o.trim())
-    }))
+    questions,mode:by('mode24').value,deadline:by('deadline24').value,shuffle:by('shuffle24').checked
   };
   try{
     let r;
@@ -2127,7 +2180,7 @@ async function editTestAdmin(id){
     const r=await fetch(`${API}/api/tests/${id}`,{headers:H()});
     if(!r.ok){toast('❌ Не удалось загрузить тест');return;}
     const t=await r.json();
-    _editTestId=id;
+    _editTestId=id;by('mode24').value=t.mode||'exam';by('deadline24').value=t.deadline||'';by('shuffle24').checked=!!t.shuffle;
     document.getElementById('test-title').value=t.title||'';
     document.getElementById('test-subject').value=t.subject||'';
     document.getElementById('test-desc').value=t.description||'';
@@ -2145,7 +2198,7 @@ async function editTestAdmin(id){
 }
 
 function cancelTestEdit(){
-  _editTestId=null;
+  _editTestId=null;by('mode24').value='exam';by('deadline24').value='';by('shuffle24').checked=false;
   document.getElementById('test-title').value='';
   document.getElementById('test-subject').value='';
   document.getElementById('test-desc').value='';
@@ -2159,11 +2212,11 @@ function cancelTestEdit(){
 }
 
 async function deleteTestAdmin(id){
-  if(!confirm('Удалить тест?'))return;
-  await fetch(`${API}/api/admin/tests/${id}`,{method:'DELETE',headers:H()});
+  if(!confirm('Убрать тест из библиотеки? Результаты сохранятся.'))return;
+  const resp=await fetch(`${API}/api/admin/tests/${id}`,{method:'DELETE',headers:H()});if(!resp.ok)return toast((await resp.json()).detail);
   toast('🗑 Тест удалён');
   await loadTestsAdmin();
 }
 </script>
-</body>
+<script src="/static/admin24.js"></script></body>
 </html>

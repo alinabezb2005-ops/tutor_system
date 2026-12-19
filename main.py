@@ -3,7 +3,7 @@
 FastAPI + JSON + Telegram Bot
 """
 import json, os, hashlib, asyncio, threading, re
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -39,11 +39,13 @@ FINANCE_FILE   = DATA_DIR / "finance.json"
 TG_CHATS_FILE  = DATA_DIR / "tg_chats.json"
 
 def load_json(p, d):
-    try: return json.load(open(p, encoding="utf-8")) if p.exists() else d
-    except: return d
+    if not p.exists(): return d
+    with p.open(encoding="utf-8") as f: return json.load(f)
 
 def save_json(p, d):
-    json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    tmp=Path(str(p)+".tmp")
+    with tmp.open("w",encoding="utf-8") as out: json.dump(d,out,ensure_ascii=False,indent=2)
+    tmp.replace(p)
 
 def get_students():   return load_json(STUDENTS_FILE, {})
 def save_students(d): save_json(STUDENTS_FILE, d)
@@ -64,10 +66,10 @@ def get_programs():   return load_json(PROGRAMS_FILE, {
 def hash_pw(pw):   return hashlib.sha256(pw.encode()).hexdigest()
 def today_str():   return date.today().strftime("%d.%m")
 def now_time():    return datetime.now().strftime("%H:%M")
-def month_key():   return date.today().strftime("%Y-%m")
+def month_key():   return calendar_now().strftime("%Y-%m")
 
-def add_monthly_revenue(amount: float):
-    f = get_finance(); mk = month_key()
+def add_monthly_revenue(amount: float, month=None):
+    f = get_finance(); mk = month or month_key()
     f["monthly"].setdefault(mk, {"revenue": 0, "lessons": 0})
     f["monthly"][mk]["revenue"] += amount; save_finance(f)
 
@@ -102,8 +104,8 @@ async def login(req: LoginReq):
     s = get_students()
     if req.name not in s: raise HTTPException(404, "Не найден")
     if s[req.name].get("password","1234") != req.password: raise HTTPException(403, "Неверный пароль")
-    st = dict(s[req.name]); st.pop("password", None)
-    return {"ok": True, "student": st, "name": req.name}
+    st = student_view(s[req.name])
+    return {"session":session_for(req.name),"ok": True, "student": st, "name": req.name}
 
 @app.post("/api/admin/login")
 async def admin_login(req: AdminLoginReq):
@@ -115,13 +117,13 @@ async def admin_login(req: AdminLoginReq):
 async def get_student(name: str):
     s = get_students()
     if name not in s: raise HTTPException(404)
-    st = dict(s[name]); st.pop("password", None); return st
+    return student_view(s[name])
 
 @app.get("/api/students")
 async def list_students(r: Request):
     require_admin(r)
     s = get_students()
-    return [{"name":k, **{kk:vv for kk,vv in v.items() if kk!="password"}} for k,v in s.items()]
+    return [{"name":k, **{kk:vv for kk,vv in v.items() if kk not in ("password","drafts")}} for k,v in s.items()]
 
 def empty_student(name, pw, color, subject, program, topics, lp, sp, sl):
     return {
@@ -139,6 +141,7 @@ def empty_student(name, pw, color, subject, program, topics, lp, sp, sl):
     }
 
 class NewStudent(BaseModel):
+    school_class:str=""
     name:str; password:str="1234"; subject:str=""; program:str="Индивидуальная"
     color:str="#4a7c59"; lesson_price:float=0; subscription_price:float=0; subscription_lessons:int=8
 
@@ -146,11 +149,13 @@ class NewStudent(BaseModel):
 async def create_student(req: NewStudent, r: Request):
     require_admin(r)
     s = get_students()
+    if "/" in req.name or not req.name.strip(): raise HTTPException(400,"Проверьте имя")
     if req.name in s: raise HTTPException(400, "Уже существует")
     topics = get_programs().get(req.program, [])
     s[req.name] = empty_student(req.name, req.password, req.color,
         req.subject or req.program, req.program, topics,
         req.lesson_price, req.subscription_price, req.subscription_lessons)
+    s[req.name]["school_class"]=req.school_class
     save_students(s); return {"ok":True,"name":req.name}
 
 @app.put("/api/admin/students/{name}")
@@ -158,9 +163,16 @@ async def update_student(name:str, data:dict, r:Request):
     require_admin(r)
     s = get_students()
     if name not in s: raise HTTPException(404)
-    allowed = {"color","subject","program","streak","lessonsTotal","avgGrade","doneTasks",
+    allowed = {"school_class","color","subject","program","streak","lessonsTotal","avgGrade","doneTasks",
                "next","program_topics","progress","lesson_price","subscription_price",
                "subscription_lessons","tg_id","recurring_schedule","password"}
+    if data.get("program") and data["program"]!=s[name].get("program"):
+        topics=get_programs().get(data["program"],[])
+        st=s[name]
+        st.setdefault("saved_topics",{})[st.get("program","")]=st.get("progress",[])
+        st["program_topics"]=topics
+        st["progress"]=st["saved_topics"].get(data["program"],[{"t":t,"p":0} for t in topics])
+    if data.get("password"): revoke(name)
     for k,v in data.items():
         if k in allowed: s[name][k] = v
     save_students(s); return {"ok":True}
@@ -183,12 +195,14 @@ async def get_students_with_passwords(r:Request):
 @app.delete("/api/admin/students/{name}")
 async def delete_student(name:str, r:Request):
     require_admin(r)
+    revoke(name)
     s = get_students()
     if name not in s: raise HTTPException(404)
     del s[name]; save_students(s); return {"ok":True}
 
 # ── FINANCE ───────────────────────────────────────────────────────────────────
 class SubReq(BaseModel):
+    paid_on:Optional[date]=None
     student:str; lessons:int=8; price:float=0; paid:bool=True; note:str=""
 
 @app.post("/api/admin/subscription")
@@ -197,16 +211,17 @@ async def create_subscription(req:SubReq, r:Request):
     s = get_students()
     if req.student not in s: raise HTTPException(404)
     st = s[req.student]
-    st["current_sub"] = {"type":"subscription","lessons_total":req.lessons,"lessons_left":req.lessons,
-                          "price":req.price,"paid":req.paid,"date":today_str(),"note":req.note}
-    if req.paid and req.price > 0:
-        st.setdefault("payments",[])
-        st["payments"].insert(0,{"date":today_str(),"type":"Абонемент","amount":req.price,
-                                   "lessons":req.lessons,"paid":True,"note":req.note})
-        add_monthly_revenue(req.price)
-    save_students(s); return {"ok":True}
+    if req.lessons<1 or req.price<0: raise HTTPException(400,"Проверьте цену и число уроков")
+    retire24(st)
+    sub=st["current_sub"]=dict(type="subscription",lessons_total=req.lessons,lessons_left=req.lessons,
+        price=req.price,paid=False,date=calendar_now().strftime("%d.%m.%Y"),created_on=day24(),key=uid(),note=req.note)
+    st["last_sub"]={"lessons":req.lessons,"price":req.price}
+    if req.paid:record_sub(st,sub,req.paid_on or calendar_now().date())
+    save_students(s)
+    return {"ok":True}
 
 class PaymentReq(BaseModel):
+    paid_on:Optional[date]=None
     student:str; amount:float; payment_type:str="Оплата"; note:str=""
 
 @app.post("/api/admin/payment")
@@ -216,21 +231,36 @@ async def add_payment(req:PaymentReq, r:Request):
     if req.student not in s: raise HTTPException(404)
     st = s[req.student]
     st.setdefault("payments",[])
-    st["payments"].insert(0,{"date":today_str(),"type":req.payment_type,"amount":req.amount,"paid":True,"note":req.note})
+    when=req.paid_on or calendar_now().date()
+    if when>calendar_now().date(): raise HTTPException(400,"Дата оплаты ещё не наступила")
+    st["payments"].insert(0,{"date":when.strftime("%d.%m.%Y"),"type":req.payment_type,"amount":req.amount,"paid":True,"note":req.note})
     st["balance"] = st.get("balance",0) + req.amount
-    add_monthly_revenue(req.amount); save_students(s); return {"ok":True}
+    add_monthly_revenue(req.amount,when.strftime("%Y-%m")); save_students(s); return {"ok":True}
+
+_QUICK_LAST = {}
+def _quick_dup(kind, name):
+    """Защита от случайного двойного клика: то же быстрое действие у того же ученика
+    в пределах 2 секунд игнорируется."""
+    import time as _t
+    k = (kind, name); now = _t.time()
+    if now - _QUICK_LAST.get(k, 0) < 2: return True
+    _QUICK_LAST[k] = now; return False
 
 @app.post("/api/admin/conduct-lesson")
 async def conduct_lesson(data:dict, r:Request):
+    """Быстрое «Провести»: списывает один урок с абонемента (или фиксирует долг).
+    Расписание НЕ затрагивается — так учитываются двойные занятия."""
     require_admin(r)
     name = data.get("student","")
     s = get_students()
     if name not in s: raise HTTPException(404)
+    if _quick_dup("conduct", name):
+        return {"ok":True,"message":"Нажатие повторилось — урок не списан второй раз"}
     st = s[name]; sub = st.get("current_sub"); msg = ""
     if sub and sub.get("lessons_left",0) > 0:
         sub["lessons_left"] -= 1
         msg = f"Урок списан. Осталось: {sub['lessons_left']}/{sub['lessons_total']}"
-        if sub["lessons_left"] == 0: st["current_sub"] = None; msg += " — абонемент закончился!"
+        if sub["lessons_left"] == 0: retire24(st); msg += " — абонемент закончился!"
     else:
         price = st.get("lesson_price",0); st["balance"] = st.get("balance",0) - price
         msg = f"Разовый урок. {'Долг: '+str(price)+' ₽' if price else ''}"
@@ -239,10 +269,14 @@ async def conduct_lesson(data:dict, r:Request):
 
 @app.post("/api/admin/cancel-lesson")
 async def cancel_lesson(data:dict, r:Request):
+    """Быстрая отмена: убирает один списанный урок (возврат в абонемент).
+    Расписание НЕ затрагивается."""
     require_admin(r)
     name = data.get("student","")
     s = get_students()
     if name not in s: raise HTTPException(404)
+    if _quick_dup("cancel", name):
+        return {"ok":True,"message":"Нажатие повторилось — урок не возвращён второй раз"}
     st = s[name]; sub = st.get("current_sub"); msg = ""
     if sub:
         sub["lessons_left"] = min(sub["lessons_left"]+1, sub["lessons_total"])
@@ -254,6 +288,26 @@ async def cancel_lesson(data:dict, r:Request):
     f = get_finance(); mk = month_key()
     if mk in f["monthly"]: f["monthly"][mk]["lessons"] = max(0,f["monthly"][mk].get("lessons",0)-1)
     save_finance(f); save_students(s); return {"ok":True,"message":msg}
+
+@app.post("/api/admin/adjust-lessons")
+async def adjust_lessons(data:dict, r:Request):
+    """Ручная правка остатка занятий в абонементе (с журналом изменений)."""
+    require_admin(r)
+    name = data.get("student","")
+    s = get_students()
+    if name not in s: raise HTTPException(404)
+    st = s[name]; sub = st.get("current_sub")
+    try: new_left = int(data.get("lessons_left"))
+    except (TypeError, ValueError): raise HTTPException(400, "Укажи целое число")
+    if not sub: raise HTTPException(400, "У ученика нет активного абонемента")
+    total = sub.get("lessons_total", 0)
+    if new_left < 0 or new_left > total: raise HTTPException(400, f"Остаток должен быть от 0 до {total}")
+    old = sub.get("lessons_left", 0)
+    st.setdefault("sub_adjustments", []).insert(0, {"at":datetime.now().strftime("%Y-%m-%d %H:%M"),"from":old,"to":new_left})
+    if new_left == 0: retire24(st)
+    else: sub["lessons_left"] = new_left
+    save_students(s)
+    return {"ok":True,"message":f"Остаток исправлен: было {old}, стало {new_left} из {total}"}
 
 @app.post("/api/admin/writeoff-debt")
 async def writeoff_debt(data:dict, r:Request):
@@ -279,8 +333,8 @@ async def finance_summary(r:Request):
         if bal<0: debtors.append({"name":name,"debt":-bal}); total_debt+=-bal
         elif bal>0: total_prepay+=bal
         sub=st.get("current_sub")
-        if sub: active_subs.append({"name":name,"lessons_left":sub.get("lessons_left",0),"lessons_total":sub.get("lessons_total",0)})
-    return {"month_revenue":md["revenue"],"month_lessons":md["lessons"],"total_debt":total_debt,
+        if sub: active_subs.append({"name":name,"key":sub.get("key"),"paid":sub.get("paid"),"paid_on":sub.get("paid_on"),"lessons_left":sub.get("lessons_left",0),"lessons_total":sub.get("lessons_total",0)})
+    return {"unpaid":[dict(sub,name=n) for n,st in s.items() for sub in st.get("unpaid24",[])],"month_revenue":md["revenue"],"month_lessons":md["lessons"],"total_debt":total_debt,
             "total_prepay":total_prepay,"debtors":debtors,"active_subscriptions":active_subs,"monthly_history":f["monthly"]}
 
 # ── TASKS ─────────────────────────────────────────────────────────────────────
@@ -294,7 +348,7 @@ async def add_task(req:TaskReq, r:Request):
     if req.student not in s: raise HTTPException(404)
     st = s[req.student]; st.setdefault("tasks",[])
     tid = max((t["id"] for t in st["tasks"]),default=0)+1
-    st["tasks"].append({"id":tid,"title":req.title,"subj":req.subj,
+    st["tasks"].append({"issued":day24(),"id":tid,"title":req.title,"subj":req.subj,
         "due":req.due or str(date.today()),"status":"active","pri":req.priority,
         "photo_url":"","answer_url":"","answer_date":""})
     save_students(s); return {"ok":True,"id":tid}
@@ -320,7 +374,7 @@ async def add_task_with_photo(r:Request,
             with open(UPLOAD_DIR/safe,"wb") as f_: f_.write(await p.read())
             photo_urls.append(f"/static/uploads/{safe}")
     photo_url = photo_urls[0] if photo_urls else ""
-    st["tasks"].append({"id":tid,"title":title,"subj":subj,
+    st["tasks"].append({"issued":day24(),"id":tid,"title":title,"subj":subj,
         "due":due or str(date.today()),"status":"active","pri":priority,
         "photo_url":photo_url,"photo_urls":photo_urls,
         "answer_url":"","answer_urls":[],"answer_date":""})
@@ -374,13 +428,16 @@ async def set_task_status(name:str, task_id:int, data:dict, r:Request):
     for t in s[name].get("tasks",[]):
         if t["id"] == task_id:
             t["status"] = new_status
+            s[name]["doneTasks"]=sum(x.get("status")=="done" for x in s[name]["tasks"])
             if new_status == "done":
-                s[name]["doneTasks"] = s[name].get("doneTasks",0)+1
+                t["finished"]=day24()
                 if grade: t["grade"] = grade; t["grade_comment"] = grade_comment
             break
     save_students(s); return {"ok":True}
 
 # Сдать фото ответа (до 5 фото, с камеры или галереи)
+SUBMIT_LOCK = asyncio.Lock()
+
 @app.post("/api/student/{name}/task/{task_id}/answer")
 async def submit_answer(name:str, task_id:int,
     photo:Optional[UploadFile]=File(None),
@@ -388,34 +445,62 @@ async def submit_answer(name:str, task_id:int,
     photo3:Optional[UploadFile]=File(None),
     photo4:Optional[UploadFile]=File(None),
     photo5:Optional[UploadFile]=File(None)):
-    s = get_students()
-    if name not in s: raise HTTPException(404)
-    task = next((t for t in s[name].get("tasks",[]) if t["id"]==task_id), None)
-    if not task: raise HTTPException(404)
-    answer_urls = list(task.get("answer_urls", []))
-    for i, p in enumerate([photo, photo2, photo3, photo4, photo5], 1):
+    # Сначала читаем файлы в память (вне блокировки)
+    incoming = []
+    for p in [photo, photo2, photo3, photo4, photo5]:
         if p and p.filename:
-            safe = f"answer_{name.replace(' ','_')}_{task_id}_{i}_{p.filename}"
-            with open(UPLOAD_DIR/safe,"wb") as f_: f_.write(await p.read())
-            answer_urls.append(f"/static/uploads/{safe}")
-    if not answer_urls: raise HTTPException(400, "Нет фото")
-    task["answer_url"] = answer_urls[0]
-    task["answer_urls"] = answer_urls
-    task["answer_date"] = today_str()
-    task["answer_comment"] = ""  # будет заполнен отдельным запросом
-    task["status"] = "review"
-    save_students(s)
+            data = await p.read()
+            if data: incoming.append((p.filename, data))
+    if not incoming: raise HTTPException(400, "Нет фото")
+
+    new_files = []   # [(url, path)] — только реально новые фото
+    async with SUBMIT_LOCK:   # параллельные клики обрабатываются по очереди
+        s = get_students()
+        if name not in s: raise HTTPException(404)
+        task = next((t for t in s[name].get("tasks",[]) if t["id"]==task_id), None)
+        if not task: raise HTTPException(404)
+        in_review = task.get("status") == "review"
+        hashes = set(task.get("answer_hashes", [])) if in_review else set()
+        answer_urls = list(task.get("answer_urls", []))
+        for fname, data in incoming:
+            h = hashlib.sha1(data).hexdigest()
+            if h in hashes: continue            # такое фото уже загружено — дубль
+            hashes.add(h)
+            safe = f"answer_{name.replace(' ','_')}_{task_id}_{h[:10]}_{fname}"
+            with open(UPLOAD_DIR/safe,"wb") as f_: f_.write(data)
+            url = f"/static/uploads/{safe}"
+            answer_urls.append(url); new_files.append((url, UPLOAD_DIR/safe))
+        if new_files:
+            task["answer_url"] = answer_urls[0]
+            task["answer_urls"] = answer_urls
+            task["answer_hashes"] = sorted(hashes)
+            task["answer_date"] = today_str()
+            task["answer_comment"] = task.get("answer_comment","") if in_review else ""
+            task["status"] = "review"
+            save_students(s)
+        task_title = f"{task.get('subj','')}: {task.get('title','')}"
+        result_urls = list(answer_urls)
+
+    if not new_files:   # всё — дубли: ничего не сохраняем и не шлём
+        return {"ok":True,"duplicate":True,"answer_url":result_urls[0] if result_urls else "","answer_urls":result_urls}
+
     if ADMIN_ID and tg_app_ref:
+        failed = 0
         try:
             await tg_app_ref.bot.send_message(ADMIN_ID,
-                f"📬 *{name}* сдал(а) задание!\n*{task.get('subj','')}*: {task.get('title','')}",
+                f"📬 *{name}* сдал(а) задание!\n*{task.get('subj','')}*: {task.get('title','')}\nНовых фото: {len(new_files)}",
                 parse_mode="Markdown")
-            for url in answer_urls:
-                fname = url.split("/")[-1]
-                await tg_app_ref.bot.send_photo(ADMIN_ID, open(UPLOAD_DIR/fname,"rb"),
-                    caption=f"Ответ: {name}")
-        except: pass
-    return {"ok":True,"answer_url":task["answer_url"],"answer_urls":answer_urls}
+        except Exception as e: print("tg msg error:", e)
+        for url, path in new_files:
+            try:
+                with open(path,"rb") as fh:
+                    await tg_app_ref.bot.send_photo(ADMIN_ID, fh, caption=f"Ответ: {name}")
+            except Exception as e:
+                failed += 1; print("tg photo error:", e)
+        if failed:
+            try: await tg_app_ref.bot.send_message(ADMIN_ID, f"⚠️ {failed} фото от {name} не удалось отправить сюда — они есть на платформе.")
+            except Exception: pass
+    return {"ok":True,"answer_url":result_urls[0],"answer_urls":result_urls}
 
 @app.patch("/api/student/{name}/task/{task_id}/comment")
 async def add_answer_comment(name:str, task_id:int, data:dict):
@@ -439,47 +524,190 @@ async def add_grade(req:GradeReq, r:Request):
     s = get_students()
     if req.student not in s: raise HTTPException(404)
     st = s[req.student]; st.setdefault("grades",[])
-    st["grades"].insert(0,{"d":today_str(),"s":req.subject,"t":req.topic,
+    st["grades"].insert(0,{"iso":day24(),"d":today_str(),"s":req.subject,"t":req.topic,
                             "tp":req.grade_type,"g":req.grade,"c":req.comment})
     g = st["grades"]
     st["avgGrade"]=round(sum(x["g"] for x in g[:10])/min(len(g),10),1)
     save_students(s); return {"ok":True}
 
+
+# ── ДАТЫ ЗАНЯТИЙ (новый механизм: lesson_date) ───────────────────────────────
+_MONTHS_RU = {"января":1,"февраля":2,"марта":3,"апреля":4,"мая":5,"июня":6,
+              "июля":7,"августа":8,"сентября":9,"октября":10,"ноября":11,"декабря":12}
+
+def parse_lesson_date(day_str, reference=None):
+    """Возвращает дату занятия строкой YYYY-MM-DD или None, если распознать нельзя.
+    None означает «старый механизм»: занятие считается по дате нажатия кнопки."""
+    if not day_str: return None
+    t = str(day_str).strip().lower()
+    today = reference or calendar_now().date()
+    try:
+        m = re.search(r"(\d{4})-(\d{2})-(\d{2})", t)
+        if m: return date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+        m = re.search(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{4}|\d{2})\b)?", t)
+        if m:
+            d_, mo_, y_ = int(m.group(1)), int(m.group(2)), m.group(3)
+        else:
+            m = re.search(r"(\d{1,2})\s+([а-яё]+)\.?(?:\s+(\d{4}))?", t)
+            if not m: return None
+            mo_ = _MONTHS_RU.get(m.group(2).rstrip(".,"))
+            if not mo_: return None
+            d_, y_ = int(m.group(1)), m.group(3)
+        if y_:
+            return date(int(y_) + (2000 if len(y_)==2 else 0), mo_, d_).isoformat()
+        cand = date(today.year, mo_, d_)
+        if cand < today - timedelta(days=150): cand = date(today.year + 1, mo_, d_)
+        return cand.isoformat()
+    except Exception:
+        return None
+
+
+# Витрина расписания. Для старых записей не меняем дату в журнале.
+def calendar_now():
+    return datetime.utcnow() + timedelta(hours=TZ_OFFSET)
+
+def calendar_date(lesson, today):
+    raw = str(lesson.get("lesson_date") or lesson.get("day") or "").lower()
+    iso = parse_lesson_date(raw, today)
+    if not iso:
+        return None
+    day = date.fromisoformat(iso)
+    if not re.search(r"\b\d{4}\b|\d{1,2}\.\d{1,2}\.\d{2}\b", raw):
+        # Без года показываем только ближайший сезон. Не возвращаем старые
+        # декабрьские занятия в список на следующий декабрь после Нового года.
+        if day > today + timedelta(days=183):
+            return None
+        match = re.match(r"\s*([а-яё]+)", raw)
+        if match:
+            weekdays = ("пн","вт","ср","чт","пт","сб","вс")
+            full = ("понедельник","вторник","среда","четверг","пятница","суббота","воскресенье")
+            label = match[1]
+            if label in weekdays + full and label not in (weekdays[day.weekday()], full[day.weekday()]):
+                return None
+    return day
+
+def lesson_minutes(value):
+    times = re.findall(r"(?<!\d)([01]?\d|2[0-3])\s*[:.]\s*([0-5]\d)(?!\d)", str(value))
+    return [int(h)*60 + int(m) for h,m in times[:2]]
+
+def upcoming_for_student(st, now):
+    today = now.date()
+    current = now.hour * 60 + now.minute
+    candidates = []
+    for lesson in st.get("schedule", []):
+        if lesson.get("status","planned") != "planned":
+            continue
+        day = calendar_date(lesson, today)
+        times = lesson_minutes(lesson.get("time",""))
+        if not day or day < today or not times:
+            continue
+        start = times[0]
+        end = times[1] if len(times)>1 and times[1]>start else start+60
+        if day == today and current >= end:
+            continue
+        candidates.append((day, start, lesson, day == today and current >= start))
+    if not candidates:
+        return None
+    day, _, lesson, ongoing = min(candidates, key=lambda row:row[:2])
+    return {**{k:lesson.get(k,"") for k in ("day","time","name","topic","zoom_link")},
+            "ongoing":ongoing, "lesson_date":day.isoformat()}
+
+def student_view(record):
+    st = dict(record)
+    st.pop("password", None)
+    st.pop("drafts",None)
+    recalc(st)
+    st.pop("test_results",None)
+    st["next"] = upcoming_for_student(st, calendar_now())
+    return st
+
+@app.get("/api/admin/agenda")
+async def agenda(r: Request):
+    require_admin(r)
+    today = calendar_now().date()
+    days = {today: {}, today+timedelta(days=1): {}}
+    for name, st in get_students().items():
+        for lesson in st.get("schedule", []):
+            if lesson.get("status","planned") != "planned":
+                continue
+            day = calendar_date(lesson, today)
+            if day not in days:
+                continue
+            times = lesson_minutes(lesson.get("time",""))
+            key = (lesson.get("group_id"), lesson.get("time")) if lesson.get("group_id") else (None,name,lesson.get("id"))
+            row = days[day].setdefault(key, {
+                "start": times[0] if times else 1440,
+                "time":lesson.get("time"), "subject":lesson.get("name"),
+                "topic":lesson.get("topic"), "zoom":lesson.get("zoom_link"), "members":[]})
+            row["members"].append({"name":name,"school_class":st.get("school_class",""),"id":lesson.get("id")})
+    return {"offset":TZ_OFFSET, "days":[{"date":d.isoformat(),
+            "lessons":sorted(rows.values(), key=lambda l:l["start"])} for d,rows in days.items()]}
+
+def _final(status): return status in ("completed", "cancelled", "transferred")
+
+def _charge_lesson(st):
+    """Списание одного проведённого урока: абонемент или долг за разовое."""
+    st["lessonsTotal"] = st.get("lessonsTotal", 0) + 1
+    sub = st.get("current_sub")
+    if sub and sub.get("lessons_left", 0) > 0:
+        sub["lessons_left"] -= 1
+        if sub["lessons_left"] == 0: retire24(st)
+    else:
+        st["balance"] = st.get("balance", 0) - st.get("lesson_price", 0)
+
+def _stamp(l):
+    l["completed_date"] = today_str()               # старое поле: дата нажатия (dd.mm)
+    l["marked_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
 # ── SCHEDULE ──────────────────────────────────────────────────────────────────
 class LessonReq(BaseModel):
     student:str; day:str; time:str; subject:str; topic:str=""; color:str="#4a7c59"
-    zoom_link:str=""; recurring:bool=False
-    group_students:list=[]  # список имён для группового занятия
+    zoom_link:str=""; recurring:bool=False; recurring_weeks:int=4
+    group_students:list=[]
 
 @app.post("/api/admin/lesson")
 async def add_lesson(req:LessonReq, r:Request):
     require_admin(r)
     s = get_students()
-    # Определяем список участников: группа или один ученик
     members = req.group_students if req.group_students else [req.student]
-    # Генерируем общий group_id для групповых занятий
-    import uuid
+    import uuid, re as _re
     group_id = str(uuid.uuid4())[:8] if len(members) > 1 else None
+
+    def parse_day_to_dates(day_str, recurring, n_weeks):
+        """Список пар (текст дня, ISO-дата или None)."""
+        base_iso = parse_lesson_date(day_str)
+        if not recurring or n_weeks <= 1 or not base_iso:
+            return [(day_str, base_iso)]
+        base = date.fromisoformat(base_iso)
+        months_ru = ["января","февраля","марта","апреля","мая","июня",
+                     "июля","августа","сентября","октября","ноября","декабря"]
+        days_ru = ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"]
+        result = []
+        for w in range(n_weeks):
+            d = base + timedelta(weeks=w)
+            result.append((f"{days_ru[d.weekday()]}, {d.day} {months_ru[d.month-1]}", d.isoformat()))
+        return result
+
+    days_list = parse_day_to_dates(req.day, req.recurring, req.recurring_weeks)
+
     for member in members:
         if member not in s: continue
         st = s[member]; st.setdefault("schedule",[])
-        lid = max((l.get("id",0) for l in st["schedule"]),default=0)+1
-        lesson = {"day":req.day,"time":req.time,"name":req.subject,"topic":req.topic,
-                   "color":req.color,"zoom_link":req.zoom_link,"status":"planned",
-                   "id":lid,"materials":[]}
-        if group_id:
-            lesson["group_id"] = group_id
-            lesson["group_members"] = members
-        st["schedule"].append(lesson)
-        if req.recurring:
-            st.setdefault("recurring_schedule",[])
-            day_lower = req.day.lower()
-            dow = next((d for d in ["понедельник","вторник","среда","четверг","пятница","суббота","воскресенье"] if d in day_lower), "")
-            st["recurring_schedule"].append({"day_of_week":dow,"time":req.time,"name":req.subject,
-                                               "topic":req.topic,"color":req.color,"zoom_link":req.zoom_link})
+        for day_str, iso in days_list:
+            lid = max((l.get("id",0) for l in st["schedule"]),default=0)+1
+            lesson = {"day":day_str,"time":req.time,"name":req.subject,"topic":req.topic,
+                       "color":req.color,"zoom_link":req.zoom_link,"status":"planned",
+                       "id":lid,"materials":[]}
+            if iso: lesson["lesson_date"] = iso   # новый механизм; нет поля = старый
+            if group_id:
+                lesson["group_id"] = group_id
+                lesson["group_members"] = members
+            st["schedule"].append(lesson)
         st["next"]={"day":req.day,"time":req.time.split("–")[0].strip(),"name":req.subject,
                     "topic":req.topic,"zoom_link":req.zoom_link}
-    save_students(s); return {"ok":True,"group_id":group_id}
+    save_students(s)
+    return {"ok":True,"group_id":group_id,"lessons_created":len(days_list)*len(members)}
 
 @app.patch("/api/admin/lesson/{name}/{lesson_id}/complete")
 async def complete_lesson(name:str, lesson_id:int, r:Request,
@@ -488,65 +716,57 @@ async def complete_lesson(name:str, lesson_id:int, r:Request,
     file:Optional[UploadFile]=File(None),
     transfer_to:str=Form("")):
     require_admin(r)
+    if action == "complete": action = "completed"
     s = get_students()
     if name not in s: raise HTTPException(404)
+    lesson = next((l for l in s[name].get("schedule",[]) if l.get("id") == lesson_id), None)
+    if not lesson: raise HTTPException(404, "Занятие не найдено")
+
+    # ── Защита от повторов ──
+    cur = lesson.get("status", "planned")
+    if cur == action:
+        return {"ok":True, "already":True, "message":"Занятие уже отмечено — повторно ничего не изменено"}
+    if cur == "completed":
+        return {"ok":True, "already":True, "message":"Занятие уже проведено — отмена проведённого не меняет абонемент. Для правки остатка есть «Скорректировать остаток»"}
+    if cur == "transferred":
+        return {"ok":True, "already":True, "message":"Занятие уже перенесено"}
+
     file_url = ""
     if file and file.filename:
         safe = f"lesson_{name.replace(' ','_')}_{lesson_id}_{file.filename}"
         with open(UPLOAD_DIR/safe,"wb") as f_: f_.write(await file.read())
         file_url = f"/static/uploads/{safe}"
-    for l in s[name].get("schedule",[]):
-        if l.get("id") == lesson_id:
-            l["status"] = action  # "completed", "cancelled", "transferred"
-            l["completed_date"] = today_str()
-            if topic: l["completed_topic"] = topic
-            if materials: l["materials"] = materials
-            if file_url: l["material_file"] = file_url; l["material_file_name"] = file.filename if file else ""
-            if transfer_to: l["transferred_to"] = transfer_to
-            break
+
+    lesson["status"] = action  # completed | cancelled | transferred
+    _stamp(lesson)
+    if topic: lesson["completed_topic"] = topic
+    if materials: lesson["materials"] = materials
+    if file_url: lesson["material_file"] = file_url; lesson["material_file_name"] = file.filename if file else ""
+    if transfer_to: lesson["transferred_to"] = transfer_to
+
     if action == "completed":
-        s[name]["lessonsTotal"] = s[name].get("lessonsTotal",0)+1
         add_monthly_lesson()
-        # Списываем урок из абонемента (или фиксируем долг за разовый)
-        sub = s[name].get("current_sub")
-        if sub and sub.get("lessons_left",0) > 0:
-            sub["lessons_left"] -= 1
-            if sub["lessons_left"] == 0:
-                s[name]["current_sub"] = None
-        else:
-            price = s[name].get("lesson_price", 0)
-            s[name]["balance"] = s[name].get("balance", 0) - price
-        # Групповое занятие: списываем урок у остальных участников группы
-        lesson_obj = next((l for l in s[name].get("schedule",[]) if l.get("id")==lesson_id), None)
-        if lesson_obj and lesson_obj.get("group_id"):
-            gid = lesson_obj["group_id"]
+        _charge_lesson(s[name])
+        # Групповое занятие: то же самое занятие (по группе + дню + времени) у остальных участников
+        if lesson.get("group_id"):
+            gid = lesson["group_id"]
             for other_name, other_st in s.items():
                 if other_name == name: continue
-                other_lesson = next((l for l in other_st.get("schedule",[]) if l.get("group_id")==gid and l.get("status")=="planned"), None)
-                if other_lesson:
-                    other_lesson["status"] = "completed"
-                    other_lesson["completed_date"] = today_str()
-                    if topic: other_lesson["completed_topic"] = topic
-                    other_st["lessonsTotal"] = other_st.get("lessonsTotal",0)+1
-                    other_sub = other_st.get("current_sub")
-                    if other_sub and other_sub.get("lessons_left",0) > 0:
-                        other_sub["lessons_left"] -= 1
-                        if other_sub["lessons_left"] == 0:
-                            other_st["current_sub"] = None
-                    else:
-                        price = other_st.get("lesson_price", 0)
-                        other_st["balance"] = other_st.get("balance", 0) - price
+                ol = next((l for l in other_st.get("schedule",[])
+                           if l.get("group_id")==gid and l.get("status")=="planned"
+                           and l.get("day")==lesson.get("day") and l.get("time")==lesson.get("time")), None)
+                if ol:
+                    ol["status"] = "completed"; _stamp(ol)
+                    if topic: ol["completed_topic"] = topic
+                    _charge_lesson(other_st)
         # Оценка за занятие
         if grade and grade in (2,3,4,5):
             s[name].setdefault("grades",[])
-            s[name]["grades"].insert(0,{"d":today_str(),"s":subject or "Занятие","t":topic or "Урок",
+            s[name]["grades"].insert(0,{"iso":day24(),"d":today_str(),"s":subject or "Занятие","t":topic or "Урок",
                                         "tp":"Занятие","g":grade,"c":comment})
             g = s[name]["grades"]
             s[name]["avgGrade"]=round(sum(x["g"] for x in g[:10])/min(len(g),10),1)
-    elif action == "cancelled":
-        # Возврат в абонемент
-        sub = s[name].get("current_sub")
-        if sub: sub["lessons_left"] = min(sub["lessons_left"]+1, sub["lessons_total"])
+    # cancelled / transferred: абонемент, баланс и счётчики НЕ меняются
     save_students(s); return {"ok":True, "file_url": file_url}
 
 # Перенос занятия
@@ -558,14 +778,21 @@ async def transfer_lesson(name:str, lesson_id:int, data:dict, r:Request):
     new_day = data.get("new_day",""); new_time = data.get("new_time","")
     for l in s[name].get("schedule",[]):
         if l.get("id") == lesson_id:
+            if l.get("status","planned") != "planned":
+                return {"ok":True, "already":True, "message":"Занятие уже обработано"}
             l["status"] = "transferred"
             l["transferred_to"] = f"{new_day} {new_time}".strip()
-            # Создаём новое занятие с теми же данными
+            _stamp(l)
             new_id = max((x.get("id",0) for x in s[name]["schedule"]),default=0)+1
             new_lesson = dict(l)
+            for k in ("transferred_to","completed_date","marked_at","completed_topic","materials_done"):
+                new_lesson.pop(k, None)
             new_lesson["id"] = new_id; new_lesson["day"] = new_day or l["day"]
             new_lesson["time"] = new_time or l["time"]; new_lesson["status"] = "planned"
-            del new_lesson["transferred_to"]
+            if new_day:
+                iso = parse_lesson_date(new_day)
+                if iso: new_lesson["lesson_date"] = iso
+                else: new_lesson.pop("lesson_date", None)   # не распознали — старый механизм
             s[name]["schedule"].append(new_lesson)
             break
     save_students(s); return {"ok":True}
@@ -634,7 +861,7 @@ async def generate_schedule(name:str, r:Request):
     if day_num is None: return {"ok":True,"generated":0,"error":"Не определён день недели"}
     time_ = lesson.get("time","")
     existing_keys = {(l.get("day",""),l.get("time","")) for l in st.get("schedule",[])}
-    today = date.today()
+    today = calendar_now().date()
     # Всегда начинаем со СЛЕДУЮЩЕЙ недели
     days_to_day = (day_num - today.weekday()) % 7
     start_offset = days_to_day + 7  # +7 гарантирует следующую неделю
@@ -647,7 +874,7 @@ async def generate_schedule(name:str, r:Request):
         key = (day_label, time_)
         if key not in existing_keys:
             max_id += 1
-            st["schedule"].append({"id":max_id,"day":day_label,"time":time_,
+            st["schedule"].append({"id":max_id,"day":day_label,"lesson_date":target.isoformat(),"time":time_,
                 "name":lesson.get("name",""),"topic":lesson.get("topic",""),
                 "color":lesson.get("color","#4a7c59"),"zoom_link":lesson.get("zoom_link",""),
                 "status":"planned","materials":[]})
@@ -750,8 +977,12 @@ async def add_program(data:dict, r:Request):
 
 # ── KNOWLEDGE ─────────────────────────────────────────────────────────────────
 @app.get("/api/knowledge")
-async def knowledge_list(subject:str="", student:str="", program:str=""):
+async def knowledge_list(r:Request,subject:str="", student:str="", program:str=""):
+    owner=identity(r)
     items=get_knowledge()
+    if owner:
+        program=get_students().get(owner,{}).get("program","")
+        items=[dict(x,codeword=bool(x.get("codeword"))) for x in items if not x.get("program") or x["program"]==program]
     if subject: items=[i for i in items if i.get("subject","").lower()==subject.lower()]
     # Фильтр по программе: показываем материалы без программы (для всех) или совпадающие
     if program: items=[i for i in items if not i.get("program") or i.get("program")==program]
@@ -765,7 +996,12 @@ async def add_knowledge(r:Request,
     file:Optional[UploadFile]=File(None)):
     require_admin(r)
     items=get_knowledge()
-    item={"id":len(items)+1,"title":title,"subject":subject,"kind":kind,
+    if kind=="folder":
+        content=content.strip()
+        u=urlsplit(content)
+        if u.scheme!="https" or u.hostname not in ("disk.yandex.ru","disk.yandex.com","disk.yandex.kz","disk.yandex.by","yadi.sk","disk.360.yandex.ru") or not u.path.startswith(("/d/","/i/","/public/")) or u.username:
+            raise HTTPException(400,"Вставьте публичную ссылку Яндекс Диска вида https://disk.yandex.ru/d/…")
+    item={"id":uid(),"title":title,"subject":subject,"kind":kind,
           "content":content,"program":program,"codeword":codeword,
           "date":today_str(),"file_url":""}
     if file and file.filename:
@@ -796,6 +1032,7 @@ async def complete_knowledge(name:str, item_id:int, req:dict):
     st.setdefault("completed_materials",[])
     if item_id not in st["completed_materials"]:
         st["completed_materials"].append(item_id)
+        st.setdefault("studied",{})[str(item_id)]=day24()
     save_students(s)
     return {"ok":True}
 
@@ -1019,7 +1256,7 @@ async def tg_task(update:Update, ctx:ContextTypes.DEFAULT_TYPE):
     if name not in s: await update.message.reply_text(f"❌ «{name}» не найден"); return
     st=s[name]; st.setdefault("tasks",[])
     tid=max((t["id"] for t in st["tasks"]),default=0)+1
-    st["tasks"].append({"id":tid,"title":title,"subj":subj,"due":due,"status":"active","pri":"normal","photo_url":"","answer_url":"","answer_date":""})
+    st["tasks"].append({"issued":day24(),"id":tid,"title":title,"subj":subj,"due":due,"status":"active","pri":"normal","photo_url":"","answer_url":"","answer_date":""})
     save_students(s)
     await update.message.reply_text(f"✅ Задание *{name}*\n{subj}: {title}\nдо {due}",parse_mode="Markdown")
 
@@ -1033,7 +1270,7 @@ async def tg_grade(update:Update, ctx:ContextTypes.DEFAULT_TYPE):
     s=get_students()
     if name not in s: await update.message.reply_text(f"❌ «{name}» не найден"); return
     st=s[name]; st.setdefault("grades",[])
-    st["grades"].insert(0,{"d":today_str(),"s":subj,"t":topic,"tp":"Оценка","g":g,"c":comment})
+    st["grades"].insert(0,{"iso":day24(),"d":today_str(),"s":subj,"t":topic,"tp":"Оценка","g":g,"c":comment})
     st["avgGrade"]=round(sum(x["g"] for x in st["grades"][:10])/min(len(st["grades"]),10),1)
     save_students(s)
     await update.message.reply_text(f"{['🔴','🟠','🟡','🟢'][g-2]} *{g}* — *{name}*\n{subj}: {topic}",parse_mode="Markdown")
@@ -1061,7 +1298,7 @@ async def tg_conduct(update:Update, ctx:ContextTypes.DEFAULT_TYPE):
     if sub and sub.get("lessons_left",0)>0:
         sub["lessons_left"]-=1
         msg=f"✅ Урок проведён!\n*{name}*\n{sub['lessons_left']}/{sub['lessons_total']} ур. осталось"
-        if sub["lessons_left"]==0: st["current_sub"]=None; msg+="\n⚠️ *Абонемент закончился!*"
+        if sub["lessons_left"]==0: retire24(st); msg+="\n⚠️ *Абонемент закончился!*"
     else:
         price=st.get("lesson_price",0); st["balance"]=st.get("balance",0)-price
         bal=st["balance"]; msg=f"✅ Разовый урок — *{name}*\n{'Долг: '+str(-bal)+'₽' if bal<0 else '✅'}"
@@ -1291,7 +1528,7 @@ async def add_video(data: dict, r: Request):
     require_admin(r)
     items = get_videos()
     vid = {
-        "id": (max((v["id"] for v in items), default=0) + 1),
+        "id": uid(),
         "title": data.get("title", ""),
         "url": data.get("url", ""),   # YouTube ссылка
         "subject": data.get("subject", ""),
@@ -1322,187 +1559,298 @@ def next_id(lst): return max((i.get("id",0) for i in lst), default=0) + 1 if lst
 async def upload_image(r: Request, file: UploadFile = File(...)):
     """Загрузить картинку (для вопросов теста и т.д.)"""
     require_admin(r)
-    safe = f"img_{file.filename}"
+    ext=Path(file.filename).suffix.lower()
+    if ext not in (".png",".jpg",".jpeg",".gif",".webp"):raise HTTPException(400,"Выберите изображение PNG, JPEG, GIF или WebP")
+    safe = f"img_{uid()}{ext}"
     with open(UPLOAD_DIR/safe, "wb") as f_: f_.write(await file.read())
     return {"ok": True, "url": f"/static/uploads/{safe}"}
 
-@app.get("/api/tests")
-async def list_tests(program: str = "", student: str = ""):
-    items = get_tests_db()
-    if student:
-        def is_assigned(t):
-            at = t.get("assigned_to", "")
-            if not at: return True   # не назначен конкретно — виден всем
-            if isinstance(at, list): return student in at
-            return at == student
-        items = [t for t in items if is_assigned(t)]
-    return [{"id":t["id"],"title":t["title"],"subject":t.get("subject",""),
-             "description":t.get("description",""),"questions_count":len(t.get("questions",[])),
-             "assigned_to":t.get("assigned_to",""),"time_limit":t.get("time_limit",0),
-             "created":t.get("created","")} for t in items]
+import secrets, time, random
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit, unquote
+from fastapi.responses import JSONResponse
 
-@app.get("/api/tests/{test_id}")
-async def get_test(test_id: int):
-    items = get_tests_db()
-    t = next((x for x in items if x["id"]==test_id), None)
-    if not t: raise HTTPException(404)
+sessions = {}
+def revoke(name):
+    for key,(who,expiry) in list(sessions.items()):
+        if who==name or expiry<time.time(): sessions.pop(key,None)
+
+@app.post("/api/logout")
+async def logout24(r:Request):
+    sessions.pop(r.headers.get("X-Student",""),None)
+    return {"ok": True}
+
+def session_for(name):
+    revoke(None)
+    key=secrets.token_urlsafe(32)
+    sessions[key]=(name,time.time()+86400)
+    return key
+
+def identity(r):
+    if r.headers.get("X-Admin-Token")==hash_pw(ADMIN_PASSWORD): return None
+    name,expires=sessions.get(r.headers.get("X-Student",""),("",0))
+    if expires<=time.time(): raise HTTPException(401,"Войдите в кабинет заново")
+    return name
+
+@app.middleware("http")
+async def check_owner(r:Request, call_next):
+    if r.url.path.startswith("/api/student/"):
+        try:
+            name=identity(r)
+            if name and r.url.path.split("/")[3]!=name: raise HTTPException(403,"Нет доступа")
+        except HTTPException as e: return JSONResponse({"detail":e.detail},status_code=e.status_code)
+    return await call_next(r)
+
+def day24():
+    return calendar_now().date().isoformat()
+
+def uid():
+    return secrets.randbits(48)+1
+
+def recalc(st):
+    grades=st.get("grades",[])[:10]
+    st["avgGrade"]=round(sum(g["g"] for g in grades)/len(grades),1) if grades else 0
+
+def retire24(st):
+    sub=st.get("current_sub")
+    if sub:
+        st["last_sub"]=dict(lessons=sub["lessons_total"],price=sub.get("price",0))
+        if sub.get("paid") is False:
+            sub.setdefault("key",uid())
+            st.setdefault("unpaid24",[]).append(sub)
+        st["current_sub"]=None
+
+def record_sub(st,sub,when):
+    if when>calendar_now().date(): raise HTTPException(400,"Дата оплаты ещё не наступила")
+    sub.update(paid=True,paid_on=when.isoformat())
+    st.setdefault("payments",[]).insert(0,{"date":when.strftime("%d.%m.%Y"),"type":"Абонемент","amount":sub["price"],"lessons":sub["lessons_total"],"paid":True,"note":sub.get("note","")})
+    add_monthly_revenue(sub["price"],when.strftime("%Y-%m"))
+
+@app.post("/api/admin/pay-sub")
+async def pay_sub(data:dict,r:Request):
+    require_admin(r)
+    s=get_students()
+    st=s.get(data["student"],{})
+    sub=st.get("current_sub")
+    if data.get("key") and (not sub or sub.get("key")!=data["key"]):
+        sub=next((x for x in st.get("unpaid24",[]) if x.get("key")==data["key"]),None)
+    if not sub or sub.get("paid") is not False or sub.get("key")!=data.get("key"):
+        raise HTTPException(409,"Проверьте текущий абонемент")
+    try: when=date.fromisoformat(data.get("date",""))
+    except ValueError: raise HTTPException(400,"Укажите дату оплаты")
+    record_sub(st,sub,when)
+    if sub in st.get("unpaid24",[]): st["unpaid24"].remove(sub)
+    save_students(s)
+    return {"ok":True}
+
+@app.put("/api/student/{name}/watched/{vid}")
+async def watched(name:str,vid:int,data:dict):
+    s=get_students()
+    if name not in s or not any(v["id"]==vid for v in get_videos()): raise HTTPException(404)
+    marks=s[name].setdefault("watched",{})
+    if data.get("value"): marks.setdefault(str(vid),day24())
+    else: marks.pop(str(vid),None)
+    save_students(s)
+    return marks
+
+def assigned(t,name):
+    a=t.get("assigned_to")
+    return not a or (name in a if isinstance(a,list) else a==name)
+
+def find_test(tid,name=None):
+    t=next((t for t in get_tests_db() if t["id"]==tid),None)
+    if not t or (name and (t.get("archived") or not assigned(t,name))): raise HTTPException(404,"Тест недоступен")
     return t
 
-@app.get("/api/admin/tests")
-async def list_tests_admin(r: Request):
-    """Все тесты для репетитора с результатами"""
-    require_admin(r)
-    items = get_tests_db()
-    s = get_students()
-    result = []
-    for t in items:
-        # Собираем результаты всех учеников по этому тесту
-        test_results = []
-        for sname, st in s.items():
-            for res in st.get("test_results", []):
-                if res.get("test_id") == t["id"]:
-                    test_results.append({"student": sname, **res})
-        result.append({
-            "id": t["id"], "title": t["title"], "subject": t.get("subject",""),
-            "description": t.get("description",""), "questions_count": len(t.get("questions",[])),
-            "assigned_to": t.get("assigned_to",""), "time_limit": t.get("time_limit",0),
-            "created": t.get("created",""), "results": test_results
-        })
-    return result
+def normal(v,kind):
+    if kind=="number":
+        try:
+            d=Decimal(str(v).strip().replace(",",".").replace("−","-"))
+            return d if d.is_finite() else None
+        except InvalidOperation:return None
+    if kind=="multi": return sorted(set(v)) if isinstance(v,list) and all(type(x)==int for x in v) else []
+    if kind=="text":return str(v or "").strip()
+    return v
+
+def test_fields(data):
+    fields={k:data.get(k,"") for k in ("title","subject","description","assigned_to","deadline")}
+    fields.update(mode=data.get("mode","exam"),time_limit=int(data.get("time_limit") or 0),
+        shuffle=bool(data.get("shuffle")),questions=data.get("questions",[]))
+    if fields["deadline"]:
+        try: date.fromisoformat(fields["deadline"])
+        except ValueError: raise HTTPException(400,"Проверьте срок сдачи")
+    if fields["mode"] not in ("practice","exam"):raise HTTPException(400,"Выберите режим")
+    if not fields["title"].strip() or not fields["questions"] or fields["time_limit"]<0: raise HTTPException(400,"Проверьте название, время и вопросы")
+    for q in fields["questions"]:
+        kind=q.get("kind","single")
+        v=normal(q.get("correct"),kind)
+        if not q["text"].strip() or v is None or v=="" or v==[]: raise HTTPException(400,"Заполните вопрос и правильный ответ")
+        if kind in ("single","multi"):
+            opts=q["options"]
+            if len(opts)<2 or any(type(i)!=int or not 0<=i<len(opts) for i in (v if kind=="multi" else [v])):
+                raise HTTPException(400,"Выберите правильный вариант")
+    return fields
 
 @app.post("/api/admin/tests")
-async def create_test(data: dict, r: Request):
+async def new_test(data:dict,r:Request):
     require_admin(r)
-    items = get_tests_db()
-    assigned = data.get("assigned_to", "")
-    # Поддерживаем список учеников
-    if isinstance(assigned, str) and "," in assigned:
-        assigned = [a.strip() for a in assigned.split(",") if a.strip()]
-    test = {
-        "id": next_id(items),
-        "title": data.get("title",""),
-        "subject": data.get("subject",""),
-        "description": data.get("description",""),
-        "assigned_to": assigned,
-        "time_limit": data.get("time_limit", 0),
-        "questions": data.get("questions",[]),
-        "created": today_str()
-    }
-    items.insert(0, test)
-    save_tests_db(items)
-    return {"ok": True, "id": test["id"]}
+    tests=get_tests_db()
+    t=dict(test_fields(data),id=uid(),created=calendar_now().strftime("%d.%m.%Y"))
+    save_tests_db([t]+tests)
+    return {"id":t["id"]}
 
-@app.put("/api/admin/tests/{test_id}")
-async def update_test(test_id: int, data: dict, r: Request):
+@app.put("/api/admin/tests/{tid}")
+async def edit_test(tid:int,data:dict,r:Request):
     require_admin(r)
-    items = get_tests_db()
-    for t in items:
-        if t["id"] == test_id:
-            for k in ["title","subject","description","assigned_to","time_limit","questions"]:
-                if k in data:
-                    val = data[k]
-                    if k == "assigned_to" and isinstance(val, str) and "," in val:
-                        val = [a.strip() for a in val.split(",") if a.strip()]
-                    t[k] = val
-            break
-    save_tests_db(items)
-    return {"ok": True}
+    tests=get_tests_db()
+    expire(get_students())
+    for t in tests:
+        if t["id"]==tid:
+            if any(str(tid) in st.get("drafts",{}) for st in get_students().values()):raise HTTPException(409,"Ученик ещё проходит этот тест")
+            t.update(test_fields(data))
+            save_tests_db(tests)
+            return {"ok":True}
+    raise HTTPException(404)
 
-@app.delete("/api/admin/tests/{test_id}")
-async def delete_test(test_id: int, r: Request):
+@app.delete("/api/admin/tests/{tid}")
+async def archive_test(tid:int,r:Request):
     require_admin(r)
-    items = [t for t in get_tests_db() if t["id"] != test_id]
-    save_tests_db(items)
-    return {"ok": True}
+    tests=get_tests_db()
+    records=get_students()
+    expire(records)
+    if any(str(tid) in st.get("drafts",{}) or any(x["test_id"]==tid and x.get("status","pending")=="pending" for x in st.get("test_results",[])) for st in records.values()):raise HTTPException(409,"Есть незавершённые работы или работы на проверке")
+    for t in tests:
+        if t["id"]==tid:t["archived"]=True
+    save_tests_db(tests)
+    return {"ok":True}
 
-@app.post("/api/student/{name}/tests/{test_id}/submit")
-async def submit_test(name: str, test_id: int, data: dict):
-    s = get_students()
-    if name not in s: raise HTTPException(404)
-    items = get_tests_db()
-    test = next((t for t in items if t["id"]==test_id), None)
-    if not test: raise HTTPException(404)
-    # Проверяем что тест назначен этому ученику
-    at = test.get("assigned_to", "")
-    if at:
-        if isinstance(at, list):
-            if name not in at: raise HTTPException(403, "Тест не назначен этому ученику")
-        else:
-            if at != name: raise HTTPException(403, "Тест не назначен этому ученику")
-    answers = data.get("answers", {})
-    questions = test.get("questions", [])
-    correct = 0
-    results = []
-    for i, q in enumerate(questions):
-        user_ans = answers.get(str(i))
-        correct_ans = q.get("correct", 0)
-        is_correct = user_ans == correct_ans
-        if is_correct: correct += 1
-        results.append({"question": q["text"], "user_answer": user_ans,
-                        "correct_answer": correct_ans, "is_correct": is_correct,
-                        "options": q.get("options",[])})
-    score = round(correct / len(questions) * 100) if questions else 0
-    grade = 5 if score>=90 else 4 if score>=70 else 3 if score>=50 else 2
-    # Сохраняем результат со статусом "pending" - оценка не ставится пока репетитор не подтвердит
-    result_entry = {"test_id": test_id, "test_title": test["title"],
-                    "test_subject": test.get("subject",""),
-                    "score": score, "grade": grade, "correct": correct,
-                    "total": len(questions), "date": today_str(),
-                    "results": results, "status": "pending"}  # pending = ждёт подтверждения
-    st = s[name]
-    st.setdefault("test_results", [])
-    # Заменяем предыдущий результат если уже сдавал
-    st["test_results"] = [r for r in st["test_results"] if r.get("test_id") != test_id]
-    st["test_results"].insert(0, result_entry)
-    # Оценка НЕ ставится автоматически - только после подтверждения репетитором
+@app.get("/api/tests/{tid}")
+async def edit_data(tid:int,r:Request):
+    require_admin(r)
+    return find_test(tid)
+
+def finish(st,key):
+    draft=st["drafts"].pop(key)
+    t=draft["test"]
+    rows=[]
+    for i,q in enumerate(t["questions"]):
+        kind=q.get("kind","single")
+        a=draft["answers"].get(str(i))
+        correct=q["correct"]
+        rows.append(dict(question=q["text"],options=q.get("options",[]),image_url=q.get("image_url",""),
+            user_answer=a,correct_answer=correct,is_correct=a is not None and normal(a,kind)==normal(correct,kind)))
+    count=sum(x["is_correct"] for x in rows)
+    score=round(100*count/max(len(rows),1))
+    at=min(time.time(),draft["end"] or time.time())
+    dt=datetime.utcfromtimestamp(at)+timedelta(hours=TZ_OFFSET)
+    result=dict(test_id=t["id"],attempt=draft["id"],test_title=t["title"],test_subject=t.get("subject",""),
+        score=score,correct=count,total=len(rows),grade=5 if score>=90 else 4 if score>=70 else 3 if score>=50 else 2,
+        date=dt.strftime("%d.%m.%Y"),at=at,results=rows,status="practice" if t.get("mode")=="practice" else "pending")
+    st.setdefault("test_results",[]).insert(0,result)
+    return result
+
+def expire(s):
+    changed=False
+    for st in s.values():
+        for key,d in list(st.get("drafts",{}).items()):
+            if d["end"] and time.time()>=d["end"]:
+                finish(st,key)
+                changed=True
+    if changed:save_students(s)
+
+def public_result(v):
+    if v.get("status") in ("accepted","practice"):return v
+    return {k:x for k,x in v.items() if k in ("test_id","attempt","test_title","test_subject","status","date","at","total")}
+
+@app.get("/api/admin/tests")
+async def admin_tests(r:Request):
+    require_admin(r)
+    s=get_students()
+    expire(s)
+    return [dict(t,questions_count=len(t["questions"]),results=[dict(x,student=n) for n,st in s.items()
+        for x in st.get("test_results",[]) if x["test_id"]==t["id"]]) for t in get_tests_db()]
+
+@app.get("/api/student/{name}/quizzes")
+async def quizzes(name:str):
+    s=get_students()
+    expire(s)
+    st=s[name]
+    return {"tests":[dict({k:t.get(k) for k in ("title","id","subject","description","mode","deadline","time_limit")},
+        count=len(t["questions"]),started=str(t["id"]) in st.get("drafts",{}),
+        closed=bool(t.get("deadline") and t["deadline"]<day24())) for t in get_tests_db() if not t.get("archived") and assigned(t,name)],
+        "results":[public_result(x) for x in st.get("test_results",[])]}
+
+@app.post("/api/student/{name}/quiz/{tid}/{action}")
+async def quiz(name:str,tid:int,action:str,data:dict):
+    s=get_students()
+    st=s[name]
+    t=find_test(tid,name)
+    key=str(tid)
+    drafts=st.setdefault("drafts",{})
+    draft=drafts.get(key)
+    prior=next((x for x in st.get("test_results",[]) if x["test_id"]==tid),None)
+    if draft and draft["end"] and time.time()>=draft["end"]:
+        result=finish(st,key)
+        save_students(s)
+        return {"result":public_result(result)}
+    if action=="start":
+        if not draft:
+            if prior and prior.get("status","pending") in ("pending","accepted"):raise HTTPException(409,"Тест уже сдан")
+            end=time.time()+t["time_limit"]*60 if t.get("time_limit") else None
+            if t.get("deadline"):
+                deadline=(date.fromisoformat(t["deadline"])+timedelta(days=1)-date(1970,1,1)).days*86400-TZ_OFFSET*3600
+                if deadline<=time.time():raise HTTPException(409,"Срок сдачи истёк")
+                end=min(end or deadline,deadline)
+            if t.get("shuffle"):
+                random.shuffle(t["questions"])
+                for q in t["questions"]:
+                    if q.get("kind","single") not in ("single","multi"):continue
+                    order=list(range(len(q["options"])))
+                    random.shuffle(order)
+                    q["options"]=[q["options"][i] for i in order]
+                    q["correct"]=[order.index(i) for i in q["correct"]] if isinstance(q["correct"],list) else order.index(q["correct"])
+            draft=drafts[key]=dict(id=uid(),answers={},end=end,test=t)
+            save_students(s)
+        return dict(id=draft["id"],title=t["title"],answers=draft["answers"],remaining=max(0,draft["end"]-time.time()) if draft["end"] else None,
+            questions=[{k:v for k,v in q.items() if k!="correct"} for q in draft["test"]["questions"]])
+    if not draft or draft["id"]!=data.get("id"):
+        if prior and prior.get("attempt")==data.get("id"):return {"result":public_result(prior)}
+        raise HTTPException(409,"Обновите список тестов")
+    if action not in ("save","submit"):raise HTTPException(400)
+    answers=data.get("answers")
+    if not isinstance(answers,dict):raise HTTPException(400)
+    for i,value in answers.items():
+        if not i.isdigit() or int(i)>=len(draft["test"]["questions"]):raise HTTPException(400)
+        q=draft["test"]["questions"][int(i)]
+        kind=q.get("kind","single")
+        if kind=="multi":
+            if not isinstance(value,list) or any(type(v)!=int for v in value):raise HTTPException(400)
+        elif kind=="single":
+            if type(value)!=int:raise HTTPException(400)
+        elif not isinstance(value,str) or len(value)>1000:raise HTTPException(400,"Сократите ответ")
+    draft["answers"]=answers
+    result=finish(st,key) if action=="submit" else None
     save_students(s)
-    return {"ok": True, "score": score, "grade": grade, "correct": correct,
-            "total": len(questions), "results": results}
+    return {"result":public_result(result) if result else None}
 
-@app.post("/api/admin/test-result/{name}/{test_id}/accept")
-async def accept_test_result(name: str, test_id: int, r: Request):
-    """Репетитор принимает результат - ставится оценка"""
+@app.post("/api/admin/review")
+async def review_result(data:dict,r:Request):
     require_admin(r)
-    s = get_students()
-    if name not in s: raise HTTPException(404)
-    st = s[name]
-    result = next((r for r in st.get("test_results",[]) if r.get("test_id")==test_id), None)
-    if not result: raise HTTPException(404)
-    result["status"] = "accepted"
-    # Теперь ставим оценку
-    st.setdefault("grades", [])
-    st["grades"] = [g for g in st["grades"] if not (g.get("source")=="test" and g.get("test_id")==test_id)]
-    st["grades"].insert(0, {
-        "d": result["date"],
-        "s": result.get("test_subject","Тест"),
-        "t": result["test_title"],
-        "tp": "Тест",
-        "g": result["grade"],
-        "c": f"{result['correct']}/{result['total']} правильных ({result['score']}%)",
-        "source": "test",
-        "test_id": test_id
-    })
+    s=get_students()
+    st=s[data["student"]]
+    tid=data["id"]
+    x=next((x for x in st.get("test_results",[]) if x["test_id"]==tid),None)
+    if not x or x.get("attempt")!=data.get("attempt") or x.get("status","pending")!="pending":
+        raise HTTPException(409,"Эта работа уже обработана")
+    if data.get("accept"):
+        x["status"]="accepted"
+        st["grades"]=[g for g in st.get("grades",[]) if g.get("source")!="test" or g.get("test_id")!=tid]
+        st["grades"].insert(0,dict(d=x["date"],iso=day24(),s=x.get("test_subject") or "Тест",t=x["test_title"],
+            tp="Тест",g=x["grade"],c=f'{x["correct"]}/{x["total"]} ({x["score"]}%)',source="test",test_id=tid))
+        recalc(st)
+    else:x["status"]="retry"
     save_students(s)
-    return {"ok": True}
-
-@app.post("/api/admin/test-result/{name}/{test_id}/reject")
-async def reject_test_result(name: str, test_id: int, r: Request):
-    """Репетитор возвращает тест на пересдачу - результат удаляется"""
-    require_admin(r)
-    s = get_students()
-    if name not in s: raise HTTPException(404)
-    st = s[name]
-    st["test_results"] = [r for r in st.get("test_results",[]) if r.get("test_id") != test_id]
-    # Убираем оценку если была
-    st["grades"] = [g for g in st.get("grades",[]) if not (g.get("source")=="test" and g.get("test_id")==test_id)]
-    save_students(s)
-    return {"ok": True}
-
-@app.get("/api/student/{name}/test-results")
-async def get_test_results(name: str):
-    s = get_students()
-    if name not in s: raise HTTPException(404)
-    return s[name].get("test_results", [])
+    return {"ok":True}
 
 @app.on_event("startup")
 async def on_startup():
